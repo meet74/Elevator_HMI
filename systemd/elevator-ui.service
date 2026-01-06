@@ -1,0 +1,15 @@
+[Unit]
+Description=Elevator HMI
+After=network.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/opt/elevator_hmi
+ExecStart=/opt/elevator_hmi/scripts/run.sh
+Restart=always
+RestartSec=2
+Environment=QT_QPA_PLATFORM=eglfs
+
+[Install]
+WantedBy=multi-user.target
