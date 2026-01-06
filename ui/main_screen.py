@@ -1,9 +1,9 @@
 from PySide6.QtWidgets import (
     QWidget, QLabel, QPushButton, QVBoxLayout, 
-    QHBoxLayout, QGridLayout, QFrame, QGraphicsDropShadowEffect
+    QHBoxLayout, QFrame, QGraphicsDropShadowEffect
 )
-from PySide6.QtCore import Qt, QTimer, QPropertyAnimation, QEasingCurve, QRect
-from PySide6.QtGui import QFont, QPalette, QColor
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QFont, QColor
 from ui.theme_manager import ThemeManager
 
 
@@ -19,7 +19,7 @@ class MainScreen(QWidget):
         self._timer()
     
     def _ui(self):
-        # Main background with gradient
+        # Realistic elevator car background
         self.setStyleSheet(f"""
             QWidget {{
                 background: {self.theme['BG']};
@@ -30,379 +30,352 @@ class MainScreen(QWidget):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
         
-        # ==================== HEADER ====================
-        header = self._create_header()
-        root.addWidget(header)
-        
-        # ==================== MAIN CONTENT ====================
+        # Main content - centered
         content = QWidget()
         content.setStyleSheet("background: transparent;")
         content_layout = QVBoxLayout(content)
-        content_layout.setContentsMargins(40, 20, 40, 40)
+        content_layout.setContentsMargins(60, 40, 60, 40)
         content_layout.setSpacing(30)
+        content_layout.setAlignment(Qt.AlignCenter)
         
-        # Current Floor Display (Glass Card)
-        floor_card = self._create_floor_display()
-        content_layout.addWidget(floor_card)
+        # Top - Settings and WiFi
+        header = self._create_header()
+        content_layout.addWidget(header)
         
-        # Floor Selection Grid
-        floor_grid = self._create_floor_grid()
-        content_layout.addLayout(floor_grid, stretch=1)
+        content_layout.addSpacing(20)
         
-        # Door Controls
-        door_controls = self._create_door_controls()
-        content_layout.addWidget(door_controls)
+        # Digital Display
+        display = self._create_digital_display()
+        content_layout.addWidget(display, alignment=Qt.AlignCenter)
         
-        # Emergency Button
-        emergency = self._create_emergency_button()
-        content_layout.addWidget(emergency)
+        content_layout.addSpacing(30)
+        
+        # Floor Buttons (Vertical, centered)
+        buttons_container = self._create_floor_buttons()
+        content_layout.addWidget(buttons_container, alignment=Qt.AlignCenter)
+        
+        content_layout.addSpacing(40)
+        
+        # Door + Emergency Controls (Horizontal row)
+        controls = self._create_control_row()
+        content_layout.addWidget(controls, alignment=Qt.AlignCenter)
+        
+        content_layout.addStretch()
         
         root.addWidget(content)
     
-    def _add_glass_effect(self, widget):
-        """Add glassmorphism shadow effect"""
-        shadow = QGraphicsDropShadowEffect()
-        shadow.setBlurRadius(30)
-        shadow.setXOffset(0)
-        shadow.setYOffset(8)
-        shadow.setColor(QColor(0, 0, 0, 60))
-        widget.setGraphicsEffect(shadow)
-    
     def _create_header(self):
-        """Glass morphism header"""
-        header = QFrame()
-        header.setFixedHeight(80)
-        header.setStyleSheet(f"""
-            QFrame {{
-                background: {self.theme['PANEL']};
-                border: 1px solid {self.theme['GLASS_BORDER']};
-                border-left: none;
-                border-right: none;
-                border-top: none;
-            }}
-        """)
-        
+        """Small header with icons"""
+        header = QWidget()
+        header.setStyleSheet("background: transparent;")
+        header.setMaximumWidth(400)
         layout = QHBoxLayout(header)
-        layout.setContentsMargins(30, 0, 30, 0)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
         
-        # Logo/Brand
         logo = QLabel("ELEVATOR")
-        logo.setFont(QFont("Arial", 18, QFont.Bold))
-        logo.setStyleSheet(f"color:{self.theme['BTN_ACTIVE']}; border:none; background:transparent;")
+        logo.setFont(QFont("Arial", 10, QFont.Bold))
+        logo.setStyleSheet(f"color:{self.theme['TEXT_SECONDARY']}; background:transparent;")
         
-        # Status indicator with glow
-        self.status_dot = QLabel("●")
-        self.status_dot.setFont(QFont("Arial", 20))
-        self.status_dot.setStyleSheet(f"""
-            color:#10b981; 
-            border:none;
-            background:transparent;
-        """)
-        
-        self.header_status = QLabel("READY")
-        self.header_status.setFont(QFont("Arial", 11, QFont.Bold))
-        self.header_status.setStyleSheet(f"color:{self.theme['TEXT_SECONDARY']}; border:none; background:transparent;")
-        
-        # Right controls
-        self.wifi_btn = self._icon_button("📶", 40)
-        self.settings_btn = self._icon_button("⚙️", 40)
+        self.wifi_btn = self._small_icon_btn("📶")
+        self.settings_btn = self._small_icon_btn("⚙️")
         
         self.wifi_btn.clicked.connect(self.wifi_callback)
         self.settings_btn.clicked.connect(self.settings_callback)
         
         layout.addWidget(logo)
-        layout.addWidget(self.status_dot)
-        layout.addWidget(self.header_status)
         layout.addStretch()
         layout.addWidget(self.wifi_btn)
-        layout.addSpacing(10)
         layout.addWidget(self.settings_btn)
         
         return header
     
-    def _create_floor_display(self):
-        """Glass morphism floor display card"""
-        card = QFrame()
-        card.setFixedHeight(180)
-        card.setStyleSheet(f"""
+    def _create_digital_display(self):
+        """Digital floor display"""
+        display_frame = QFrame()
+        display_frame.setFixedSize(380, 160)
+        display_frame.setStyleSheet(f"""
             QFrame {{
-                background: {self.theme['CARD']};
-                border-radius: 24px;
-                border: 1px solid {self.theme['GLASS_BORDER']};
+                background: {self.theme['DISPLAY_BG']};
+                border: 3px solid {self.theme['METAL']};
+                border-radius: 12px;
             }}
         """)
         
-        # Add glass effect
-        self._add_glass_effect(card)
-        
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(0, 0, 0, 0)
+        layout = QVBoxLayout(display_frame)
+        layout.setContentsMargins(10, 10, 10, 10)
         layout.setSpacing(5)
         
-        # "Current Floor" label
-        label = QLabel("CURRENT FLOOR")
-        label.setAlignment(Qt.AlignCenter)
-        label.setFont(QFont("Arial", 11, QFont.Bold))
-        label.setStyleSheet(f"""
-            color:{self.theme['TEXT_SECONDARY']}; 
-            border:none; 
-            letter-spacing: 2px;
-            background:transparent;
-        """)
+        # Status indicator
+        status_row = QHBoxLayout()
+        self.status_dot = QLabel("●")
+        self.status_dot.setFont(QFont("Arial", 14))
+        self.status_dot.setStyleSheet("color:#10b981; background:transparent; border:none;")
         
-        # Floor number with glow
+        self.header_status = QLabel("READY")
+        self.header_status.setFont(QFont("Arial", 10, QFont.Bold))
+        self.header_status.setStyleSheet(f"color:{self.theme['TEXT_SECONDARY']}; background:transparent; border:none;")
+        
+        status_row.addWidget(self.status_dot)
+        status_row.addWidget(self.header_status)
+        status_row.addStretch()
+        layout.addLayout(status_row)
+        
+        # Large floor number
         self.floor_lbl = QLabel("1")
         self.floor_lbl.setAlignment(Qt.AlignCenter)
-        self.floor_lbl.setFont(QFont("Arial", 76, QFont.Bold))
+        self.floor_lbl.setFont(QFont("Arial", 64, QFont.Bold))
         self.floor_lbl.setStyleSheet(f"""
-            color:{self.theme['TEXT_PRIMARY']}; 
+            color:{self.theme['BUTTON_ACTIVE']}; 
+            background:transparent; 
             border:none;
-            background:transparent;
         """)
+        layout.addWidget(self.floor_lbl)
         
         # Status text
         self.state_lbl = QLabel("Ready")
         self.state_lbl.setAlignment(Qt.AlignCenter)
-        self.state_lbl.setFont(QFont("Arial", 14))
-        self.state_lbl.setStyleSheet(f"""
-            color:{self.theme['TEXT_SECONDARY']}; 
-            border:none;
-            background:transparent;
-        """)
-        
-        layout.addStretch()
-        layout.addWidget(label)
-        layout.addWidget(self.floor_lbl)
+        self.state_lbl.setFont(QFont("Arial", 12))
+        self.state_lbl.setStyleSheet(f"color:{self.theme['TEXT_SECONDARY']}; background:transparent; border:none;")
         layout.addWidget(self.state_lbl)
-        layout.addStretch()
         
-        return card
+        # Glow effect
+        glow = QGraphicsDropShadowEffect()
+        glow.setBlurRadius(35)
+        glow.setXOffset(0)
+        glow.setYOffset(0)
+        glow.setColor(QColor(212, 165, 116, 50))
+        display_frame.setGraphicsEffect(glow)
+        
+        return display_frame
     
-    def _create_floor_grid(self):
-        """Glass morphism floor buttons"""
-        grid = QGridLayout()
-        grid.setSpacing(20)
-        grid.setContentsMargins(20, 20, 20, 20)
+    def _create_floor_buttons(self):
+        """Vertical centered floor buttons"""
+        container = QWidget()
+        container.setStyleSheet("background: transparent;")
+        layout = QVBoxLayout(container)
+        layout.setSpacing(15)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setAlignment(Qt.AlignCenter)
         
         self.floor_buttons = {}
-        floors = [4, 3, 2, 1]
+        floors = [4, 3, 2, 1]  # Top to bottom
         
-        for i, floor in enumerate(floors):
+        for floor in floors:
             btn = self._create_floor_button(str(floor))
             btn.clicked.connect(lambda f=floor: self.sm.request_floor(f))
             self.floor_buttons[floor] = btn
-            grid.addWidget(btn, i // 2, i % 2)
+            layout.addWidget(btn, alignment=Qt.AlignCenter)
         
-        return grid
+        return container
     
     def _create_floor_button(self, text):
-        """Individual glass morphism floor button"""
+        """Circular floor button"""
         btn = QPushButton(text)
-        btn.setFixedSize(180, 180)
-        btn.setFont(QFont("Arial", 42, QFont.Bold))
+        btn.setFixedSize(85, 85)
+        btn.setFont(QFont("Arial", 32, QFont.Bold))
         btn.setCursor(Qt.PointingHandCursor)
         
         btn.setStyleSheet(f"""
             QPushButton {{
-                background: {self.theme['BTN_BG']};
-                color: {self.theme['BTN_TEXT']};
-                border: 2px solid {self.theme['BTN_BORDER']};
-                border-radius: 90px;
+                background: {self.theme['BUTTON_BG']};
+                color: {self.theme['BUTTON_TEXT']};
+                border: 2px solid {self.theme['BUTTON_BORDER']};
+                border-radius: 42px;
             }}
             
             QPushButton:hover {{
-                background: {self.theme['GLASS']};
-                border: 3px solid {self.theme['BTN_ACTIVE']};
-                color: {self.theme['BTN_ACTIVE']};
+                border: 3px solid {self.theme['BUTTON_ACTIVE']};
+                color: {self.theme['BUTTON_ACTIVE']};
             }}
             
             QPushButton:pressed {{
-                background: {self.theme['BTN_ACTIVE']};
+                background: {self.theme['BUTTON_ACTIVE']};
                 color: #000000;
-                border: 3px solid {self.theme['BTN_ACTIVE']};
+                border: 3px solid {self.theme['BUTTON_ACTIVE']};
             }}
             
             QPushButton:disabled {{
-                background: rgba(20, 25, 40, 0.3);
-                color: {self.theme['BTN_TEXT_DIM']};
-                border: 2px solid rgba(255, 255, 255, 0.05);
+                background: rgba(30, 35, 45, 0.5);
+                color: {self.theme['BUTTON_TEXT_DIM']};
+                border: 2px solid rgba(60, 65, 75, 0.5);
             }}
         """)
         
-        # Add shadow
+        # Shadow
         shadow = QGraphicsDropShadowEffect()
-        shadow.setBlurRadius(25)
+        shadow.setBlurRadius(18)
         shadow.setXOffset(0)
-        shadow.setYOffset(6)
-        shadow.setColor(QColor(0, 0, 0, 80))
+        shadow.setYOffset(4)
+        shadow.setColor(QColor(0, 0, 0, 100))
         btn.setGraphicsEffect(shadow)
         
         return btn
     
     def _set_floor_active(self, btn, active=True):
-        """Highlight selected floor with glow"""
+        """Light up selected floor"""
         if active:
             btn.setStyleSheet(f"""
                 QPushButton {{
-                    background: {self.theme['BTN_ACTIVE']};
+                    background: {self.theme['BUTTON_ACTIVE']};
                     color: #000000;
-                    border: 3px solid {self.theme['BTN_ACTIVE']};
-                    border-radius: 90px;
+                    border: 3px solid {self.theme['BUTTON_ACTIVE']};
+                    border-radius: 42px;
                 }}
             """)
             
-            # Enhanced glow for active
-            shadow = QGraphicsDropShadowEffect()
-            shadow.setBlurRadius(40)
-            shadow.setXOffset(0)
-            shadow.setYOffset(0)
-            shadow.setColor(QColor(201, 169, 97, 150))
-            btn.setGraphicsEffect(shadow)
+            # Active glow
+            glow = QGraphicsDropShadowEffect()
+            glow.setBlurRadius(30)
+            glow.setXOffset(0)
+            glow.setYOffset(0)
+            glow.setColor(QColor(212, 165, 116, 200))
+            btn.setGraphicsEffect(glow)
         else:
             btn.setStyleSheet(f"""
                 QPushButton {{
-                    background: {self.theme['BTN_BG']};
-                    color: {self.theme['BTN_TEXT']};
-                    border: 2px solid {self.theme['BTN_BORDER']};
-                    border-radius: 90px;
+                    background: {self.theme['BUTTON_BG']};
+                    color: {self.theme['BUTTON_TEXT']};
+                    border: 2px solid {self.theme['BUTTON_BORDER']};
+                    border-radius: 42px;
                 }}
                 
                 QPushButton:hover {{
-                    background: {self.theme['GLASS']};
-                    border: 3px solid {self.theme['BTN_ACTIVE']};
-                    color: {self.theme['BTN_ACTIVE']};
+                    border: 3px solid {self.theme['BUTTON_ACTIVE']};
+                    color: {self.theme['BUTTON_ACTIVE']};
                 }}
                 
                 QPushButton:disabled {{
-                    background: rgba(20, 25, 40, 0.3);
-                    color: {self.theme['BTN_TEXT_DIM']};
-                    border: 2px solid rgba(255, 255, 255, 0.05);
+                    background: rgba(30, 35, 45, 0.5);
+                    color: {self.theme['BUTTON_TEXT_DIM']};
+                    border: 2px solid rgba(60, 65, 75, 0.5);
                 }}
             """)
             
-            # Normal shadow
             shadow = QGraphicsDropShadowEffect()
-            shadow.setBlurRadius(25)
+            shadow.setBlurRadius(18)
             shadow.setXOffset(0)
-            shadow.setYOffset(6)
-            shadow.setColor(QColor(0, 0, 0, 80))
+            shadow.setYOffset(4)
+            shadow.setColor(QColor(0, 0, 0, 100))
             btn.setGraphicsEffect(shadow)
     
-    def _create_door_controls(self):
-        """Glass morphism door controls"""
+    def _create_control_row(self):
+        """Horizontal row: Open | Close | Emergency"""
         container = QWidget()
         container.setStyleSheet("background: transparent;")
         layout = QHBoxLayout(container)
         layout.setSpacing(15)
-        layout.setContentsMargins(20, 0, 20, 0)
+        layout.setContentsMargins(0, 0, 0, 0)
         
-        self.open_btn = self._create_control_button("◁◁  OPEN", "#10b981")
-        self.close_btn = self._create_control_button("CLOSE  ▷▷", "#3b82f6")
-        
+        # Open door button (icon only)
+        self.open_btn = self._create_icon_button("《 》")
         self.open_btn.clicked.connect(self.sm.request_door_open)
+        
+        # Close door button (icon only)
+        self.close_btn = self._create_icon_button("》《")
         self.close_btn.clicked.connect(self.sm.request_door_close)
+        
+        # Emergency button (icon only)
+        self.emg_btn = self._create_emergency_button()
+        self.emg_btn.clicked.connect(self.sm.request_emergency)
         
         layout.addWidget(self.open_btn)
         layout.addWidget(self.close_btn)
+        layout.addWidget(self.emg_btn)
         
         return container
     
-    def _create_control_button(self, text, accent_color):
-        """Glass control button"""
-        btn = QPushButton(text)
-        btn.setFixedHeight(75)
-        btn.setFont(QFont("Arial", 18, QFont.Bold))
+    def _create_icon_button(self, icon):
+        """Circular icon button (same size as floor buttons)"""
+        btn = QPushButton(icon)
+        btn.setFixedSize(85, 85)
+        btn.setFont(QFont("Arial", 24, QFont.Bold))
         btn.setCursor(Qt.PointingHandCursor)
         
         btn.setStyleSheet(f"""
             QPushButton {{
-                background: {self.theme['BTN_BG']};
-                color: {self.theme['BTN_TEXT']};
-                border: 2px solid {self.theme['BTN_BORDER']};
-                border-radius: 12px;
-                padding: 0 20px;
+                background: {self.theme['BUTTON_BG']};
+                color: {self.theme['BUTTON_TEXT']};
+                border: 2px solid {self.theme['BUTTON_BORDER']};
+                border-radius: 42px;
             }}
             
             QPushButton:hover {{
-                background: {self.theme['GLASS']};
-                border: 2px solid {accent_color};
-                color: {accent_color};
+                border: 3px solid {self.theme['BUTTON_ACTIVE']};
+                color: {self.theme['BUTTON_ACTIVE']};
             }}
             
             QPushButton:pressed {{
-                background: {accent_color};
-                color: white;
-                border: 2px solid {accent_color};
+                background: {self.theme['BUTTON_ACTIVE']};
+                color: #000000;
+                border: 3px solid {self.theme['BUTTON_ACTIVE']};
             }}
             
             QPushButton:disabled {{
-                background: rgba(20, 25, 40, 0.3);
-                color: {self.theme['BTN_TEXT_DIM']};
-                border: 2px solid rgba(255, 255, 255, 0.05);
+                background: rgba(30, 35, 45, 0.5);
+                color: {self.theme['BUTTON_TEXT_DIM']};
+                border: 2px solid rgba(60, 65, 75, 0.5);
             }}
         """)
         
-        # Add shadow
+        # Shadow
         shadow = QGraphicsDropShadowEffect()
-        shadow.setBlurRadius(20)
+        shadow.setBlurRadius(18)
         shadow.setXOffset(0)
         shadow.setYOffset(4)
-        shadow.setColor(QColor(0, 0, 0, 70))
+        shadow.setColor(QColor(0, 0, 0, 100))
         btn.setGraphicsEffect(shadow)
         
         return btn
     
     def _create_emergency_button(self):
-        """Glass emergency button with strong glow"""
-        btn = QPushButton("⚠  EMERGENCY STOP")
-        btn.setFixedHeight(85)
-        btn.setFont(QFont("Arial", 22, QFont.Bold))
+        """Emergency button (same size, red)"""
+        btn = QPushButton("⚠")
+        btn.setFixedSize(85, 85)
+        btn.setFont(QFont("Arial", 32, QFont.Bold))
         btn.setCursor(Qt.PointingHandCursor)
         
         btn.setStyleSheet(f"""
             QPushButton {{
                 background: {self.theme['EMG_BG']};
                 color: white;
-                border: 2px solid rgba(255, 255, 255, 0.3);
-                border-radius: 14px;
-                letter-spacing: 2px;
+                border: 3px solid #8e1b1b;
+                border-radius: 42px;
             }}
             
             QPushButton:pressed {{
-                background: rgba(153, 27, 27, 0.9);
+                background: #8e1b1b;
             }}
         """)
         
-        # Red glow effect
-        shadow = QGraphicsDropShadowEffect()
-        shadow.setBlurRadius(35)
-        shadow.setXOffset(0)
-        shadow.setYOffset(0)
-        shadow.setColor(QColor(220, 38, 38, 120))
-        btn.setGraphicsEffect(shadow)
+        # Red glow
+        glow = QGraphicsDropShadowEffect()
+        glow.setBlurRadius(35)
+        glow.setXOffset(0)
+        glow.setYOffset(0)
+        glow.setColor(QColor(198, 40, 40, 160))
+        btn.setGraphicsEffect(glow)
         
-        btn.clicked.connect(self.sm.request_emergency)
         return btn
     
-    def _icon_button(self, icon, size):
-        """Glass icon button"""
+    def _small_icon_btn(self, icon):
+        """Small icon button for header"""
         btn = QPushButton(icon)
-        btn.setFixedSize(size, size)
-        btn.setFont(QFont("Arial", 16))
+        btn.setFixedSize(30, 30)
+        btn.setFont(QFont("Arial", 12))
         btn.setCursor(Qt.PointingHandCursor)
         
         btn.setStyleSheet(f"""
             QPushButton {{
-                background: rgba(30, 35, 50, 0.3);
+                background: transparent;
                 color: {self.theme['TEXT_SECONDARY']};
-                border: 1px solid {self.theme['GLASS_BORDER']};
-                border-radius: {size // 2}px;
+                border: 1px solid {self.theme['BUTTON_BORDER']};
+                border-radius: 15px;
             }}
             
             QPushButton:hover {{
-                color: {self.theme['BTN_ACTIVE']};
-                border: 1px solid {self.theme['BTN_ACTIVE']};
-                background: {self.theme['GLASS']};
+                color: {self.theme['BUTTON_ACTIVE']};
+                border: 1px solid {self.theme['BUTTON_ACTIVE']};
             }}
         """)
         
@@ -422,70 +395,49 @@ class MainScreen(QWidget):
         if self.sm.floor is not None:
             self.floor_lbl.setText(str(self.sm.floor))
         
-        # Update status text
+        # Update status
         status_map = {
-            "DISCONNECTED": "Disconnected",
+            "DISCONNECTED": "Offline",
             "IDLE": "Ready",
             "MOVING_UP": "Going Up ↑",
             "MOVING_DOWN": "Going Down ↓",
             "DOOR_OPEN": "Door Open",
-            "DOOR_OPENING": "Opening...",
-            "DOOR_CLOSING": "Closing...",
+            "DOOR_OPENING": "Opening",
+            "DOOR_CLOSING": "Closing",
             "EMERGENCY": "EMERGENCY!",
-            "LEVELING": "Leveling..."
+            "LEVELING": "Leveling"
         }
         
         self.state_lbl.setText(status_map.get(state, state))
         self.header_status.setText(status_map.get(state, state).upper())
         
-        # Update status indicator with glow
+        # Status indicator color
         if state == "EMERGENCY":
-            self.status_dot.setStyleSheet("""
-                color:#ef4444; 
-                border:none;
-                background:transparent;
-            """)
+            self.status_dot.setStyleSheet("color:#ef4444; background:transparent; border:none;")
         elif state == "DISCONNECTED":
-            self.status_dot.setStyleSheet("""
-                color:#6b7280; 
-                border:none;
-                background:transparent;
-            """)
+            self.status_dot.setStyleSheet("color:#6b7280; background:transparent; border:none;")
         elif state in ["MOVING_UP", "MOVING_DOWN"]:
-            self.status_dot.setStyleSheet("""
-                color:#f59e0b; 
-                border:none;
-                background:transparent;
-            """)
+            self.status_dot.setStyleSheet("color:#f59e0b; background:transparent; border:none;")
         else:
-            self.status_dot.setStyleSheet("""
-                color:#10b981; 
-                border:none;
-                background:transparent;
-            """)
+            self.status_dot.setStyleSheet("color:#10b981; background:transparent; border:none;")
         
-        # Enable/disable buttons
+        # Button states
         active = state in ["IDLE", "DOOR_OPEN"]
         
         for floor, btn in self.floor_buttons.items():
             btn.setEnabled(active)
-            
-            # Highlight target floor
             is_target = hasattr(self.sm, 'target_floor') and floor == self.sm.target_floor
             self._set_floor_active(btn, is_target and active)
         
-        # Door controls
         self.open_btn.setEnabled(state == "IDLE")
         self.close_btn.setEnabled(state == "DOOR_OPEN")
     
     def refresh_theme(self):
-        """Reload theme and rebuild UI"""
+        """Reload theme"""
         self.theme = ThemeManager.get_theme(self.db.get_setting('theme'))
-        
-        # Clear and rebuild
         for i in reversed(range(self.layout().count())): 
             widget = self.layout().itemAt(i).widget()
             if widget:
                 widget.setParent(None)
-        
         self._ui()
+
