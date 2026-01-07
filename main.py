@@ -37,11 +37,12 @@ class ElevatorApp(QApplication):
     
     def show_settings(self):
         """Show settings dialog after authentication"""
-        auth = AuthDialog(self.db, self.main_window)
-        if auth.exec():
-            settings = SettingsScreen(self.db, self.main_window)
-            if settings.exec():
-                self.main_window.refresh_theme()
+        settings = SettingsScreen(self.db, self.main_window)
+        # auth = AuthDialog(self.db, self.main_window)
+        # if auth.exec():
+        #     settings = SettingsScreen(self.db, self.main_window)
+        if settings.exec():
+            self.main_window.refresh_theme()
     
     def show_wifi(self):
         """Show WiFi dialog"""

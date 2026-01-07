@@ -5,16 +5,20 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFont, QColor
 from ui.theme_manager import ThemeManager
+from functools import partial
 
 
 class MainScreen(QWidget):
     def __init__(self, sm, db, settings_callback, wifi_callback):
         super().__init__()
         self.sm = sm
-        self.db = db
+        # self.db = db  # COMMENTED OUT
         self.settings_callback = settings_callback
         self.wifi_callback = wifi_callback
-        self.theme = ThemeManager.get_theme(db.get_setting('theme'))
+        
+        # Hardcoded theme for now (no database)
+        self.theme = ThemeManager.get_theme('dark')  # Always use dark theme
+        
         self._ui()
         self._timer()
     
@@ -91,7 +95,7 @@ class MainScreen(QWidget):
         return header
     
     def _create_digital_display(self):
-        """Digital floor display"""
+        """Digital floor display with direction arrows"""
         display_frame = QFrame()
         display_frame.setFixedSize(380, 160)
         display_frame.setStyleSheet(f"""
@@ -121,6 +125,30 @@ class MainScreen(QWidget):
         status_row.addStretch()
         layout.addLayout(status_row)
         
+        # Floor display - PERFECTLY CENTERED
+        floor_container = QWidget()
+        floor_container.setStyleSheet("background:transparent; border:none;")
+        floor_layout = QHBoxLayout(floor_container)
+        floor_layout.setContentsMargins(0, 0, 0, 0)
+        floor_layout.setSpacing(0)
+        
+        # Create a single centered widget containing arrow + floor
+        center_widget = QWidget()
+        center_widget.setStyleSheet("background:transparent; border:none;")
+        center_layout = QHBoxLayout(center_widget)
+        center_layout.setContentsMargins(0, 0, 0, 0)
+        center_layout.setSpacing(15)
+        
+        # Direction arrow (left of number)
+        self.direction_arrow = QLabel("")
+        self.direction_arrow.setAlignment(Qt.AlignCenter)
+        self.direction_arrow.setFont(QFont("Arial", 42, QFont.Bold))
+        self.direction_arrow.setStyleSheet(f"""
+            color:{self.theme['BUTTON_ACTIVE']}; 
+            background:transparent; 
+            border:none;
+        """)
+        
         # Large floor number
         self.floor_lbl = QLabel("1")
         self.floor_lbl.setAlignment(Qt.AlignCenter)
@@ -130,7 +158,16 @@ class MainScreen(QWidget):
             background:transparent; 
             border:none;
         """)
-        layout.addWidget(self.floor_lbl)
+        
+        center_layout.addWidget(self.direction_arrow)
+        center_layout.addWidget(self.floor_lbl)
+        
+        # Center the combined widget
+        floor_layout.addStretch()
+        floor_layout.addWidget(center_widget)
+        floor_layout.addStretch()
+        
+        layout.addWidget(floor_container)
         
         # Status text
         self.state_lbl = QLabel("Ready")
@@ -163,11 +200,13 @@ class MainScreen(QWidget):
         
         for floor in floors:
             btn = self._create_floor_button(str(floor))
-            btn.clicked.connect(lambda f=floor: self.sm.request_floor(f))
+            # FIX: Use partial for proper binding
+            btn.clicked.connect(partial(self.sm.request_floor, floor))
             self.floor_buttons[floor] = btn
             layout.addWidget(btn, alignment=Qt.AlignCenter)
         
         return container
+
     
     def _create_floor_button(self, text):
         """Circular floor button"""
@@ -175,45 +214,14 @@ class MainScreen(QWidget):
         btn.setFixedSize(85, 85)
         btn.setFont(QFont("Arial", 32, QFont.Bold))
         btn.setCursor(Qt.PointingHandCursor)
+        btn.setProperty("floor", text)  # Store floor number
         
-        btn.setStyleSheet(f"""
-            QPushButton {{
-                background: {self.theme['BUTTON_BG']};
-                color: {self.theme['BUTTON_TEXT']};
-                border: 2px solid {self.theme['BUTTON_BORDER']};
-                border-radius: 42px;
-            }}
-            
-            QPushButton:hover {{
-                border: 3px solid {self.theme['BUTTON_ACTIVE']};
-                color: {self.theme['BUTTON_ACTIVE']};
-            }}
-            
-            QPushButton:pressed {{
-                background: {self.theme['BUTTON_ACTIVE']};
-                color: #000000;
-                border: 3px solid {self.theme['BUTTON_ACTIVE']};
-            }}
-            
-            QPushButton:disabled {{
-                background: rgba(30, 35, 45, 0.5);
-                color: {self.theme['BUTTON_TEXT_DIM']};
-                border: 2px solid rgba(60, 65, 75, 0.5);
-            }}
-        """)
-        
-        # Shadow
-        shadow = QGraphicsDropShadowEffect()
-        shadow.setBlurRadius(18)
-        shadow.setXOffset(0)
-        shadow.setYOffset(4)
-        shadow.setColor(QColor(0, 0, 0, 100))
-        btn.setGraphicsEffect(shadow)
+        self._update_floor_button_style(btn, False)
         
         return btn
     
-    def _set_floor_active(self, btn, active=True):
-        """Light up selected floor"""
+    def _update_floor_button_style(self, btn, active=False):
+        """Update floor button style (active or normal)"""
         if active:
             btn.setStyleSheet(f"""
                 QPushButton {{
@@ -245,6 +253,12 @@ class MainScreen(QWidget):
                     color: {self.theme['BUTTON_ACTIVE']};
                 }}
                 
+                QPushButton:pressed {{
+                    background: {self.theme['BUTTON_ACTIVE']};
+                    color: #000000;
+                    border: 3px solid {self.theme['BUTTON_ACTIVE']};
+                }}
+                
                 QPushButton:disabled {{
                     background: rgba(30, 35, 45, 0.5);
                     color: {self.theme['BUTTON_TEXT_DIM']};
@@ -252,12 +266,17 @@ class MainScreen(QWidget):
                 }}
             """)
             
+            # Normal shadow
             shadow = QGraphicsDropShadowEffect()
             shadow.setBlurRadius(18)
             shadow.setXOffset(0)
             shadow.setYOffset(4)
             shadow.setColor(QColor(0, 0, 0, 100))
             btn.setGraphicsEffect(shadow)
+    
+    def _set_floor_active(self, btn, active=True):
+        """Light up selected floor (REMOVED - using _update_floor_button_style instead)"""
+        self._update_floor_button_style(btn, active)
     
     def _create_control_row(self):
         """Horizontal row: Open | Close | Emergency"""
@@ -268,11 +287,11 @@ class MainScreen(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         
         # Open door button (icon only)
-        self.open_btn = self._create_icon_button("《 》")
+        self.open_btn = self._create_icon_button("《 《")
         self.open_btn.clicked.connect(self.sm.request_door_open)
         
         # Close door button (icon only)
-        self.close_btn = self._create_icon_button("》《")
+        self.close_btn = self._create_icon_button("》 》")
         self.close_btn.clicked.connect(self.sm.request_door_close)
         
         # Emergency button (icon only)
@@ -391,16 +410,35 @@ class MainScreen(QWidget):
         """Refresh UI state"""
         state = self.sm.state.value
         
-        # Update floor display
+        # Update floor display - ALWAYS show current floor from state machine
         if self.sm.floor is not None:
             self.floor_lbl.setText(str(self.sm.floor))
+        
+        # Update direction arrow based on movement
+        if state == "MOVING_UP":
+            self.direction_arrow.setText("▲")
+            self.direction_arrow.setStyleSheet(f"""
+                color:{self.theme['BUTTON_ACTIVE']}; 
+                background:transparent; 
+                border:none;
+            """)
+        elif state == "MOVING_DOWN":
+            self.direction_arrow.setText("▼")
+            self.direction_arrow.setStyleSheet(f"""
+                color:{self.theme['BUTTON_ACTIVE']}; 
+                background:transparent; 
+                border:none;
+            """)
+        else:
+            # Hide arrow when idle
+            self.direction_arrow.setText("")
         
         # Update status
         status_map = {
             "DISCONNECTED": "Offline",
             "IDLE": "Ready",
-            "MOVING_UP": "Going Up ↑",
-            "MOVING_DOWN": "Going Down ↓",
+            "MOVING_UP": "Going Up",
+            "MOVING_DOWN": "Going Down",
             "DOOR_OPEN": "Door Open",
             "DOOR_OPENING": "Opening",
             "DOOR_CLOSING": "Closing",
@@ -421,23 +459,32 @@ class MainScreen(QWidget):
         else:
             self.status_dot.setStyleSheet("color:#10b981; background:transparent; border:none;")
         
-        # Button states
-        active = state in ["IDLE", "DOOR_OPEN"]
+        # Button states - Enable/disable based on elevator state
+        can_press = state in ["IDLE", "DOOR_OPEN"]
         
+        # Update all floor buttons
         for floor, btn in self.floor_buttons.items():
-            btn.setEnabled(active)
-            is_target = hasattr(self.sm, 'target_floor') and floor == self.sm.target_floor
-            self._set_floor_active(btn, is_target and active)
+            btn.setEnabled(can_press)
+            
+            # Highlight button if it's the target floor
+            is_target = (hasattr(self.sm, 'target_floor') and 
+                        self.sm.target_floor is not None and 
+                        floor == self.sm.target_floor)
+            
+            # Update button appearance
+            self._update_floor_button_style(btn, is_target)
         
+        # Door controls
         self.open_btn.setEnabled(state == "IDLE")
         self.close_btn.setEnabled(state == "DOOR_OPEN")
     
     def refresh_theme(self):
-        """Reload theme"""
-        self.theme = ThemeManager.get_theme(self.db.get_setting('theme'))
-        for i in reversed(range(self.layout().count())): 
-            widget = self.layout().itemAt(i).widget()
-            if widget:
-                widget.setParent(None)
-        self._ui()
-
+        """Reload theme - DISABLED (no database)"""
+        print("\n⚙️  Theme refresh requested")
+        print("ℹ️  Theme switching disabled in simplified mode\n")
+        # self.theme = ThemeManager.get_theme(self.db.get_setting('theme'))
+        # for i in reversed(range(self.layout().count())): 
+        #     widget = self.layout().itemAt(i).widget()
+        #     if widget:
+        #         widget.setParent(None)
+        # self._ui()
