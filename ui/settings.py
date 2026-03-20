@@ -1,10 +1,13 @@
 from PySide6.QtWidgets import (
-    QDialog, QVBoxLayout, QHBoxLayout, QPushButton, 
+    QDialog, QVBoxLayout, QHBoxLayout, QPushButton,
     QLabel, QComboBox, QFrame, QScrollArea, QWidget,
-    QLineEdit, QCheckBox, QSpinBox, QGraphicsDropShadowEffect
+    QLineEdit, QCheckBox, QSpinBox, QGraphicsDropShadowEffect,
+    QGridLayout, QApplication
 )
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFont, QColor
+from ui.theme_manager import ThemeManager
+from hardware.io_map import IOBit, IO_INFO, IO_GROUPS, SAFETY_BITS, IOType
 
 
 
@@ -19,7 +22,11 @@ class AdvancedLoginDialog(QDialog):
     def _ui(self):
         self.setWindowTitle("Advanced Settings Login")
         self.setModal(True)
-        self.setFixedSize(450, 350)
+        screen = QApplication.primaryScreen().availableGeometry()
+        w = min(450, screen.width() - 20)
+        h = min(420, screen.height() - 20)
+        self.resize(w, h)
+        self.setMinimumSize(360, 360)
         self.setStyleSheet("background: #161b22; color: #e6edf3;")
         
         layout = QVBoxLayout(self)
@@ -140,8 +147,7 @@ class AdvancedLoginDialog(QDialog):
         username = self.username_input.text()
         password = self.password_input.text()
         
-        # Check credentials (default: admin/admin123)
-        if username == "admin" and self.db.verify_password(password):
+        if username == "sitaram" and password == "12345":
             self.accept()
         else:
             self.error_lbl.setText("Invalid username or password")
@@ -151,198 +157,450 @@ class AdvancedLoginDialog(QDialog):
 # ============================================================================
 # ADVANCED SETTINGS DIALOG
 # ============================================================================
+
+# Group accent colours
+_GROUP_COLORS = {
+    'Safety':    '#f85149',
+    'Position':  '#79c0ff',
+    'Direction': '#d2a8ff',
+    'Power':     '#ffa657',
+    'Control':   '#56d364',
+    'Car Calls': '#e3b341',
+}
+
+
 class AdvancedSettingsDialog(QDialog):
-    """Advanced settings for administrators"""
-    
-    def __init__(self, db, parent=None):
+    """Advanced settings with live IO status monitoring panel"""
+
+    def __init__(self, db, io_manager=None, parent=None):
         super().__init__(parent)
         self.db = db
+        self.io_manager = io_manager
+        self._dots: dict = {}        # IOBit -> dot QLabel
+        self._ready_lbl = None
+        self._raw_lbl = None
+        self._io_timer = None
         self._ui()
-    
+        if self.io_manager:
+            self._io_timer = QTimer(self)
+            self._io_timer.timeout.connect(self._refresh_io)
+            self._io_timer.start(300)
+
+    # ------------------------------------------------------------------
+    # Close
+    # ------------------------------------------------------------------
+    def closeEvent(self, event):
+        if self._io_timer:
+            self._io_timer.stop()
+        super().closeEvent(event)
+
+    # ------------------------------------------------------------------
+    # UI
+    # ------------------------------------------------------------------
     def _ui(self):
         self.setWindowTitle("Advanced Settings")
         self.setModal(True)
-        self.setFixedSize(700, 800)
+
+        screen = QApplication.primaryScreen().availableGeometry()
+        w = min(860, screen.width() - 40)
+        h = min(int(screen.height() * 0.90), screen.height() - 40)
+        self.resize(w, h)
+        self.setMinimumSize(640, 480)
+
         self.setStyleSheet("background: #0d1117; color: #e6edf3;")
-        
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        
-        # Header
-        header = QFrame()
-        header.setFixedHeight(70)
-        header.setStyleSheet("background: #161b22; border-bottom: 1px solid #30363d;")
-        header_layout = QHBoxLayout(header)
-        header_layout.setContentsMargins(30, 0, 30, 0)
-        
-        title = QLabel("⚡ Advanced Settings")
-        title.setFont(QFont("Arial", 22, QFont.Bold))
-        header_layout.addWidget(title)
-        
-        layout.addWidget(header)
-        
-        # Content
-        content = QWidget()
-        content.setStyleSheet("background: transparent;")
-        content_layout = QVBoxLayout(content)
-        content_layout.setContentsMargins(30, 30, 30, 30)
-        content_layout.setSpacing(20)
-        
-        # Warning
-        warning = QLabel("⚠️ Caution: These settings affect elevator operation")
-        warning.setFont(QFont("Arial", 11))
-        warning.setStyleSheet("""
-            background: rgba(248, 81, 73, 0.1);
-            color: #f85149;
-            padding: 15px;
-            border-radius: 8px;
-            border: 1px solid rgba(248, 81, 73, 0.3);
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+
+        root.addWidget(self._make_header())
+
+        # Scrollable body
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setStyleSheet("""
+            QScrollArea { border: none; background: transparent; }
+            QScrollBar:vertical {
+                width: 6px; background: transparent; margin: 0;
+            }
+            QScrollBar::handle:vertical {
+                background: rgba(100,100,100,0.45);
+                border-radius: 3px; min-height: 20px;
+            }
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
         """)
-        content_layout.addWidget(warning)
-        
-        # System settings
-        content_layout.addWidget(QLabel("System Configuration"))
-        
-        # Network settings
-        network_btn = self._create_adv_button("🌐 Network Configuration", "Configure WiFi and network settings")
-        content_layout.addWidget(network_btn)
-        
-        # Controller settings
-        controller_btn = self._create_adv_button("🎛️ Controller Settings", "Hardware communication parameters")
-        content_layout.addWidget(controller_btn)
-        
-        # Maintenance mode
-        maintenance_btn = self._create_adv_button("🔧 Maintenance Mode", "Enable service and diagnostic mode")
-        content_layout.addWidget(maintenance_btn)
-        
-        # System logs
-        logs_btn = self._create_adv_button("📋 System Logs", "View operation and error logs")
-        content_layout.addWidget(logs_btn)
-        
-        # Factory reset
-        reset_btn = self._create_adv_button("🔄 Factory Reset", "Reset all settings to default", danger=True)
-        content_layout.addWidget(reset_btn)
-        
-        content_layout.addStretch()
-        
-        layout.addWidget(content)
-        
-        # Footer
-        footer = QFrame()
-        footer.setFixedHeight(80)
-        footer.setStyleSheet("background: #161b22; border-top: 1px solid #30363d;")
-        footer_layout = QHBoxLayout(footer)
-        footer_layout.setContentsMargins(30, 15, 30, 15)
-        
-        close_btn = QPushButton("Close")
-        close_btn.setFixedHeight(50)
-        close_btn.setFont(QFont("Arial", 13, QFont.Bold))
-        close_btn.setStyleSheet("""
-            QPushButton {
-                background: #d4a574;
-                color: #000000;
-                border: none;
-                border-radius: 8px;
-                padding: 0 40px;
+
+        body = QWidget()
+        body.setStyleSheet("background: transparent;")
+        bl = QVBoxLayout(body)
+        bl.setContentsMargins(24, 20, 24, 20)
+        bl.setSpacing(18)
+
+        if self.io_manager:
+            bl.addWidget(self._make_io_card())
+
+        bl.addWidget(self._make_warning())
+        bl.addWidget(self._make_config_card())
+        bl.addStretch()
+
+        scroll.setWidget(body)
+        root.addWidget(scroll)
+        root.addWidget(self._make_footer())
+
+    # ------------------------------------------------------------------
+    # Header
+    # ------------------------------------------------------------------
+    def _make_header(self):
+        header = QFrame()
+        header.setFixedHeight(66)
+        header.setStyleSheet("background: #161b22; border-bottom: 1px solid #30363d;")
+        hl = QHBoxLayout(header)
+        hl.setContentsMargins(28, 0, 28, 0)
+
+        title = QLabel("⚡  ADVANCED SETTINGS")
+        title.setFont(QFont("SF Pro Display", 17, QFont.Bold))
+        title.setStyleSheet("color: #d4a574; border: none; letter-spacing: 2px;")
+        hl.addWidget(title)
+        hl.addStretch()
+
+        badge = QLabel("ADMINISTRATOR")
+        badge.setFont(QFont("SF Pro Text", 9, QFont.Bold))
+        badge.setStyleSheet("""
+            color: #d4a574;
+            background: rgba(212,165,116,0.12);
+            border: 1px solid rgba(212,165,116,0.35);
+            border-radius: 4px;
+            padding: 4px 12px;
+            letter-spacing: 2px;
+        """)
+        hl.addWidget(badge)
+        return header
+
+    # ------------------------------------------------------------------
+    # IO Monitor card
+    # ------------------------------------------------------------------
+    def _make_io_card(self):
+        card = QFrame()
+        card.setStyleSheet("""
+            QFrame {
+                background: rgba(22, 27, 34, 0.98);
+                border: 1px solid rgba(212, 165, 116, 0.25);
+                border-radius: 14px;
             }
         """)
-        close_btn.clicked.connect(self.accept)
-        
-        footer_layout.addStretch()
-        footer_layout.addWidget(close_btn)
-        
-        layout.addWidget(footer)
-    
-    def _create_adv_button(self, title, description, danger=False):
-        """Create advanced setting button"""
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(20, 16, 20, 16)
+        cl.setSpacing(14)
+
+        # ---- card header row ----
+        hrow = QHBoxLayout()
+        ctitle = QLabel("LIVE IO MONITOR")
+        ctitle.setFont(QFont("SF Pro Display", 12, QFont.Bold))
+        ctitle.setStyleSheet("color: #e6edf3; border: none; letter-spacing: 3px;")
+        hrow.addWidget(ctitle)
+        hrow.addStretch()
+
+        live = QLabel("● LIVE")
+        live.setFont(QFont("SF Pro Text", 10, QFont.Bold))
+        live.setStyleSheet("color: #3fb950; border: none; letter-spacing: 1px;")
+        hrow.addWidget(live)
+        cl.addLayout(hrow)
+
+        # ---- READY badge ----
+        self._ready_lbl = QLabel("NOT READY")
+        self._ready_lbl.setFont(QFont("SF Pro Display", 14, QFont.Bold))
+        self._ready_lbl.setAlignment(Qt.AlignCenter)
+        self._ready_lbl.setFixedHeight(40)
+        self._ready_lbl.setStyleSheet(self._ready_style(False))
+        cl.addWidget(self._ready_lbl)
+
+        # ---- separator ----
+        sep = QFrame()
+        sep.setFixedHeight(1)
+        sep.setStyleSheet("background: rgba(48,54,61,0.9); border: none;")
+        cl.addWidget(sep)
+
+        # ---- group cards in a 3-column grid ----
+        grid = QGridLayout()
+        grid.setSpacing(10)
+
+        display_groups = ['Safety', 'Position', 'Direction', 'Power', 'Control', 'Car Calls']
+        for idx, group_name in enumerate(display_groups):
+            if group_name not in IO_GROUPS:
+                continue
+            accent = _GROUP_COLORS.get(group_name, '#888')
+            group_card = self._make_group_card(group_name, IO_GROUPS[group_name], accent)
+            row, col = divmod(idx, 3)
+            grid.addWidget(group_card, row, col)
+
+        cl.addLayout(grid)
+
+        # ---- raw register row ----
+        raw_row = QHBoxLayout()
+        raw_title = QLabel("32-BIT REGISTER")
+        raw_title.setFont(QFont("SF Pro Text", 9))
+        raw_title.setStyleSheet("color: rgba(125,133,144,0.8); border: none; letter-spacing: 2px;")
+        raw_row.addWidget(raw_title)
+        raw_row.addStretch()
+
+        self._raw_lbl = QLabel("0x00000000")
+        self._raw_lbl.setFont(QFont("SF Mono", 11, QFont.Bold))
+        self._raw_lbl.setStyleSheet("color: #d4a574; border: none; letter-spacing: 1px;")
+        raw_row.addWidget(self._raw_lbl)
+        cl.addLayout(raw_row)
+
+        return card
+
+    def _make_group_card(self, name: str, bits: list, accent: str) -> QFrame:
+        f = QFrame()
+        f.setStyleSheet(f"""
+            QFrame {{
+                background: rgba(13,17,23,0.85);
+                border: 1px solid rgba(48,54,61,0.9);
+                border-left: 3px solid {accent};
+                border-radius: 8px;
+            }}
+        """)
+        fl = QVBoxLayout(f)
+        fl.setContentsMargins(10, 8, 10, 8)
+        fl.setSpacing(4)
+
+        title = QLabel(name.upper())
+        title.setFont(QFont("SF Pro Text", 9, QFont.Bold))
+        title.setStyleSheet(f"color: {accent}; border: none; letter-spacing: 2px; background: transparent;")
+        fl.addWidget(title)
+
+        for bit in bits:
+            info = IO_INFO.get(bit)
+            if not info:
+                continue
+            bit_name = info[0]
+
+            row = QHBoxLayout()
+            row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(5)
+
+            dot = QLabel("●")
+            dot.setFont(QFont("Arial", 9))
+            dot.setFixedWidth(14)
+            dot.setStyleSheet("color: rgba(255,80,80,0.8); border: none; background: transparent;")
+
+            lbl = QLabel(bit_name)
+            lbl.setFont(QFont("SF Mono", 10))
+            lbl.setStyleSheet("color: rgba(170,180,190,0.85); border: none; background: transparent;")
+
+            row.addWidget(dot)
+            row.addWidget(lbl)
+            row.addStretch()
+            fl.addLayout(row)
+
+            self._dots[bit] = dot
+
+        return f
+
+    # ------------------------------------------------------------------
+    # IO refresh
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _ready_style(ok: bool) -> str:
+        if ok:
+            return """
+                color: rgba(80,255,120,0.95);
+                background: rgba(50,255,80,0.10);
+                border: 1px solid rgba(80,255,120,0.35);
+                border-radius: 6px; letter-spacing: 4px;
+            """
+        return """
+            color: rgba(255,80,80,0.95);
+            background: rgba(255,50,50,0.10);
+            border: 1px solid rgba(255,80,80,0.35);
+            border-radius: 6px; letter-spacing: 4px;
+        """
+
+    def _refresh_io(self):
+        if not self.io_manager:
+            return
+        try:
+            io_data = self.io_manager.getData()
+        except Exception:
+            return
+
+        # Ready status
+        all_ok = all(io_data & (1 << int(b)) for b in SAFETY_BITS)
+        self._ready_lbl.setText("●  READY" if all_ok else "●  NOT READY")
+        self._ready_lbl.setStyleSheet(self._ready_style(all_ok))
+
+        # Raw hex
+        self._raw_lbl.setText(f"0x{io_data:08X}")
+
+        # Dots
+        for bit, dot in self._dots.items():
+            is_on = bool(io_data & (1 << int(bit)))
+            dot.setStyleSheet(
+                "color: rgba(80,255,120,0.95); border: none; background: transparent;"
+                if is_on else
+                "color: rgba(255,80,80,0.8); border: none; background: transparent;"
+            )
+
+    # ------------------------------------------------------------------
+    # Warning
+    # ------------------------------------------------------------------
+    def _make_warning(self):
+        w = QLabel("⚠  Caution: These settings affect elevator operation.")
+        w.setFont(QFont("SF Pro Text", 11))
+        w.setStyleSheet("""
+            background: rgba(248,81,73,0.08);
+            color: #f85149;
+            padding: 14px 18px;
+            border-radius: 8px;
+            border: 1px solid rgba(248,81,73,0.28);
+        """)
+        return w
+
+    # ------------------------------------------------------------------
+    # Config card
+    # ------------------------------------------------------------------
+    def _make_config_card(self):
+        card = QFrame()
+        card.setStyleSheet("""
+            QFrame {
+                background: rgba(22,27,34,0.95);
+                border: 1px solid #30363d;
+                border-radius: 14px;
+            }
+        """)
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(20, 18, 20, 18)
+        cl.setSpacing(10)
+
+        section_lbl = QLabel("SYSTEM CONFIGURATION")
+        section_lbl.setFont(QFont("SF Pro Text", 10, QFont.Bold))
+        section_lbl.setStyleSheet("color: #7d8590; border: none; letter-spacing: 2px;")
+        cl.addWidget(section_lbl)
+
+        configs = [
+            ("🌐", "Network Configuration",  "Configure WiFi and network settings",     False),
+            ("🎛", "Controller Settings",     "Hardware communication parameters",        False),
+            ("🔧", "Maintenance Mode",        "Enable service and diagnostic mode",       False),
+            ("📋", "System Logs",             "View operation and error logs",            False),
+            ("🔄", "Factory Reset",           "Reset all settings to default values",     True),
+        ]
+        for icon, title, desc, danger in configs:
+            cl.addWidget(self._make_action_btn(icon, title, desc, danger))
+
+        return card
+
+    def _make_action_btn(self, icon, title, desc, danger=False):
         btn = QPushButton()
-        btn.setFixedHeight(70)
+        btn.setFixedHeight(68)
         btn.setCursor(Qt.PointingHandCursor)
-        
+
         if danger:
-            style = """
+            btn.setStyleSheet("""
                 QPushButton {
-                    background: rgba(248, 81, 73, 0.1);
-                    border: 2px solid rgba(248, 81, 73, 0.3);
+                    background: rgba(248,81,73,0.08);
+                    border: 1px solid rgba(248,81,73,0.25);
                     border-radius: 10px;
-                    text-align: left;
-                    padding: 15px;
+                    text-align: left; padding: 12px;
                 }
                 QPushButton:hover {
-                    background: rgba(248, 81, 73, 0.2);
-                    border: 2px solid #f85149;
+                    background: rgba(248,81,73,0.16);
+                    border: 1px solid #f85149;
                 }
-            """
+            """)
         else:
-            style = """
+            btn.setStyleSheet("""
                 QPushButton {
-                    background: #161b22;
-                    border: 2px solid #30363d;
+                    background: rgba(13,17,23,0.7);
+                    border: 1px solid #30363d;
                     border-radius: 10px;
-                    text-align: left;
-                    padding: 15px;
+                    text-align: left; padding: 12px;
                 }
                 QPushButton:hover {
-                    border: 2px solid #d4a574;
+                    background: rgba(30,37,46,0.9);
+                    border: 1px solid #d4a574;
                 }
-            """
-        
-        btn.setStyleSheet(style)
-        
-        # Create layout for button content
-        layout = QVBoxLayout(btn)
-        layout.setSpacing(5)
-        
-        title_lbl = QLabel(title)
-        title_lbl.setFont(QFont("Arial", 13, QFont.Bold))
-        
-        desc_lbl = QLabel(description)
-        desc_lbl.setFont(QFont("Arial", 10))
-        desc_lbl.setStyleSheet("color: #7d8590;")
-        
-        layout.addWidget(title_lbl)
-        layout.addWidget(desc_lbl)
-        
+            """)
+
+        bl = QVBoxLayout(btn)
+        bl.setSpacing(3)
+        bl.setContentsMargins(6, 0, 6, 0)
+
+        title_lbl = QLabel(f"{icon}  {title}")
+        title_lbl.setFont(QFont("SF Pro Text", 12, QFont.Bold))
+        title_lbl.setStyleSheet(
+            "color: #f85149; border: none; background: transparent;" if danger
+            else "color: #e6edf3; border: none; background: transparent;"
+        )
+
+        desc_lbl = QLabel(desc)
+        desc_lbl.setFont(QFont("SF Pro Text", 10))
+        desc_lbl.setStyleSheet("color: #7d8590; border: none; background: transparent;")
+
+        bl.addWidget(title_lbl)
+        bl.addWidget(desc_lbl)
         return btn
+
+    # ------------------------------------------------------------------
+    # Footer
+    # ------------------------------------------------------------------
+    def _make_footer(self):
+        footer = QFrame()
+        footer.setFixedHeight(72)
+        footer.setStyleSheet("background: #161b22; border-top: 1px solid #30363d;")
+        fl = QHBoxLayout(footer)
+        fl.setContentsMargins(28, 12, 28, 12)
+
+        close_btn = QPushButton("Close")
+        close_btn.setFixedHeight(48)
+        close_btn.setFont(QFont("SF Pro Text", 13, QFont.Bold))
+        close_btn.setCursor(Qt.PointingHandCursor)
+        close_btn.setStyleSheet("""
+            QPushButton {
+                background: #d4a574; color: #000000;
+                border: none; border-radius: 8px; padding: 0 44px;
+            }
+            QPushButton:hover { background: #c9a169; }
+        """)
+        close_btn.clicked.connect(self.accept)
+
+        fl.addStretch()
+        fl.addWidget(close_btn)
+        return footer
     
 
 class SettingsScreen(QDialog):
     """Comprehensive elevator settings screen"""
     
-    def __init__(self, db, parent=None):
+    def __init__(self, db, parent=None, io_manager=None):
         super().__init__(parent)
         self.db = db
+        self.io_manager = io_manager
         self.theme = self._get_theme_colors()
         self._ui()
     
     def _get_theme_colors(self):
         """Get current theme colors"""
-        theme_name = self.db.get_setting('theme')
-        if theme_name == 'dark':
-            return {
-                'BG': '#0d1117',
-                'CARD': '#161b22',
-                'BORDER': '#30363d',
-                'TEXT': '#e6edf3',
-                'TEXT_DIM': '#7d8590',
-                'ACCENT': '#d4a574',
-                'BUTTON_BG': '#21262d'
-            }
-        else:
-            return {
-                'BG': '#f6f8fa',
-                'CARD': '#ffffff',
-                'BORDER': '#d0d7de',
-                'TEXT': '#24292f',
-                'TEXT_DIM': '#57606a',
-                'ACCENT': '#0969da',
-                'BUTTON_BG': '#f6f8fa'
-            }
+        theme_name = self.db.get_setting('theme') or 'luxury'
+        theme_dict = ThemeManager.get_theme(theme_name)
+        return {
+            'BG': theme_dict.get('BG_DARK', theme_dict.get('BG', '#0d1117')),
+            'CARD': theme_dict.get('GLASS_BG', '#161b22'),
+            'BORDER': theme_dict.get('GLASS_BORDER', '#30363d'),
+            'TEXT': theme_dict.get('TEXT_PRIMARY', '#e6edf3'),
+            'TEXT_DIM': theme_dict.get('TEXT_SECONDARY', '#7d8590'),
+            'ACCENT': theme_dict.get('ACCENT', '#d4a574'),
+            'BUTTON_BG': theme_dict.get('GLASS_DISABLED', '#21262d')
+        }
     
     def _ui(self):
         self.setWindowTitle("Settings")
         self.setModal(True)
-        self.setFixedSize(700, 900)
+        screen = QApplication.primaryScreen().availableGeometry()
+        w = min(700, screen.width() - 20)
+        h = min(900, screen.height() - 20)
+        self.resize(w, h)
+        self.setMinimumSize(400, 500)
         self.setStyleSheet(f"background:{self.theme['BG']}; color:{self.theme['TEXT']};")
         
         layout = QVBoxLayout(self)
@@ -452,10 +710,10 @@ class SettingsScreen(QDialog):
             "Choose color scheme"
         )
         self.theme_combo = QComboBox()
-        self.theme_combo.addItems(["Dark Mode", "Light Mode"])
-        self.theme_combo.setCurrentText(
-            "Dark Mode" if self.db.get_setting('theme') == 'dark' else "Light Mode"
-        )
+        self.theme_combo.addItems(["Luxury", "Bentley", "Roy Purple"])
+        current_theme = self.db.get_setting('theme') or 'luxury'
+        theme_map = {'luxury': "Luxury", 'bentley': "Bentley", 'roy': "Roy Purple"}
+        self.theme_combo.setCurrentText(theme_map.get(current_theme, "Luxury"))
         self.theme_combo.setFixedHeight(45)
         self.theme_combo.setFont(QFont("Arial", 12))
         self.theme_combo.setStyleSheet(self._combo_style())
@@ -476,7 +734,12 @@ class SettingsScreen(QDialog):
         )
         self.door_time_spin = QSpinBox()
         self.door_time_spin.setRange(3, 30)
-        self.door_time_spin.setValue(5)
+        door_val = self.db.get_setting('door_open_time')
+        try:
+            val = int(door_val) if door_val is not None else 5
+        except ValueError:
+            val = 5
+        self.door_time_spin.setValue(val)
         self.door_time_spin.setFixedHeight(45)
         self.door_time_spin.setFixedWidth(100)
         self.door_time_spin.setFont(QFont("Arial", 12))
@@ -490,7 +753,8 @@ class SettingsScreen(QDialog):
             "Enable audio feedback"
         )
         self.sound_check = QCheckBox()
-        self.sound_check.setChecked(True)
+        sound_val = self.db.get_setting('sound_enabled')
+        self.sound_check.setChecked(str(sound_val).lower() == 'true' if sound_val is not None else True)
         self.sound_check.setFixedHeight(45)
         self.sound_check.setStyleSheet(self._checkbox_style())
         sound_row.layout().addWidget(self.sound_check)
@@ -502,7 +766,8 @@ class SettingsScreen(QDialog):
             "Announce floor numbers"
         )
         self.voice_check = QCheckBox()
-        self.voice_check.setChecked(False)
+        voice_val = self.db.get_setting('voice_enabled')
+        self.voice_check.setChecked(str(voice_val).lower() == 'true' if voice_val is not None else False)
         self.voice_check.setFixedHeight(45)
         self.voice_check.setStyleSheet(self._checkbox_style())
         voice_row.layout().addWidget(self.voice_check)
@@ -522,7 +787,12 @@ class SettingsScreen(QDialog):
         )
         self.brightness_spin = QSpinBox()
         self.brightness_spin.setRange(10, 100)
-        self.brightness_spin.setValue(80)
+        bright_val = self.db.get_setting('brightness')
+        try:
+            val = int(bright_val) if bright_val is not None else 80
+        except ValueError:
+            val = 80
+        self.brightness_spin.setValue(val)
         self.brightness_spin.setSuffix("%")
         self.brightness_spin.setFixedHeight(45)
         self.brightness_spin.setFixedWidth(100)
@@ -538,7 +808,12 @@ class SettingsScreen(QDialog):
         )
         self.timeout_spin = QSpinBox()
         self.timeout_spin.setRange(1, 30)
-        self.timeout_spin.setValue(5)
+        timeout_val = self.db.get_setting('screen_timeout')
+        try:
+            val = int(timeout_val) if timeout_val is not None else 5
+        except ValueError:
+            val = 5
+        self.timeout_spin.setValue(val)
         self.timeout_spin.setFixedHeight(45)
         self.timeout_spin.setFixedWidth(100)
         self.timeout_spin.setFont(QFont("Arial", 12))
@@ -552,7 +827,8 @@ class SettingsScreen(QDialog):
             "Show up/down indicators"
         )
         self.arrow_check = QCheckBox()
-        self.arrow_check.setChecked(True)
+        arrow_val = self.db.get_setting('show_arrows')
+        self.arrow_check.setChecked(str(arrow_val).lower() == 'true' if arrow_val is not None else True)
         self.arrow_check.setFixedHeight(45)
         self.arrow_check.setStyleSheet(self._checkbox_style())
         arrow_row.layout().addWidget(self.arrow_check)
@@ -756,21 +1032,26 @@ class SettingsScreen(QDialog):
         """Open advanced settings with login"""
         login_dialog = AdvancedLoginDialog(self.db, self)
         if login_dialog.exec():
-            advanced_dialog = AdvancedSettingsDialog(self.db, self)
+            advanced_dialog = AdvancedSettingsDialog(self.db, self.io_manager, self)
             advanced_dialog.exec()
     
     def _save_settings(self):
         """Save all settings"""
         # Save theme
-        theme = 'dark' if self.theme_combo.currentText() == 'Dark Mode' else 'light'
+        theme_map = {"Luxury": "luxury", "Bentley": "bentley", "Roy Purple": "roy"}
+        theme = theme_map.get(self.theme_combo.currentText(), 'luxury')
         self.db.set_setting('theme', theme)
         
         # Save language
         lang = 'en' if self.lang_combo.currentText() == 'English' else 'fr'
         self.db.set_setting('language', lang)
         
-        # Save other settings (would be implemented in full version)
-        # self.db.set_setting('door_time', self.door_time_spin.value())
-        # etc...
+        # Save other settings
+        self.db.set_setting('door_open_time', str(self.door_time_spin.value()))
+        self.db.set_setting('sound_enabled', str(self.sound_check.isChecked()))
+        self.db.set_setting('voice_enabled', str(self.voice_check.isChecked()))
+        self.db.set_setting('brightness', str(self.brightness_spin.value()))
+        self.db.set_setting('screen_timeout', str(self.timeout_spin.value()))
+        self.db.set_setting('show_arrows', str(self.arrow_check.isChecked()))
         
         self.accept()

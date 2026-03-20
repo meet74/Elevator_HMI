@@ -3,7 +3,7 @@
 # =============================================================
 import threading
 import time
-# from binary_protocol import encode
+from hardware.binary_protocol import encode
 
 
 
