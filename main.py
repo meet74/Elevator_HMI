@@ -9,9 +9,8 @@ from core.logging_config import setup_logging, get_logger
 from db.database import Database
 from db.null_database import NullDatabase
 from core.state_machine import ElevatorStateMachine
-from core.simulator import ControllerSimulator
+from hardware.can_provider import CANProvider
 from hardware.io_manager import IOManager
-from hardware.dummy_provider import DummyProvider
 from ui.main_screen import MainScreen
 from ui.settings import SettingsScreen
 from ui.wifi_dialog import WiFiDialog
@@ -55,18 +54,8 @@ class ElevatorApp(QApplication):
         # State machine
         self.sm = ElevatorStateMachine(self.db)
 
-        # IO Manager with dummy provider (swap DummyProvider for real hardware in prod)
-        io_provider = self._create_io_provider()
-        self.io_manager = IOManager(provider=io_provider)
-
-        # Start simulator if enabled (for UI-driven state changes)
-        if Config.SIMULATOR_ENABLED:
-            logger.info("Starting simulator")
-            self.simulator = ControllerSimulator(self.sm, self.db)
-            self.simulator.start()
-        else:
-            logger.info("Simulator disabled")
-            self.simulator = None
+        # IO Manager — always uses CAN provider
+        self.io_manager = IOManager(provider=self._create_can_provider())
 
         # Ensure clean shutdown for background threads/resources
         self.aboutToQuit.connect(self._shutdown)
@@ -98,46 +87,23 @@ class ElevatorApp(QApplication):
         wifi = WiFiDialog(self.main_window, self.db)
         wifi.exec()
 
-    def _create_io_provider(self):
-        """Create IO provider from configuration with safe fallback."""
-        provider_name = Config.IO_PROVIDER
-        if provider_name == 'dummy':
-            logger.info("Initializing IO Manager with Dummy Provider")
-            return DummyProvider()
-
-        if provider_name == 'can':
-            try:
-                from hardware.can_provider import CANProvider
-                logger.info(
-                    "Initializing IO Manager with CAN Provider (channel=%s bitrate=%d)",
-                    Config.CAN_CHANNEL, Config.CAN_BITRATE,
-                )
-                return CANProvider(
-                    channel=Config.CAN_CHANNEL,
-                    bitrate=Config.CAN_BITRATE,
-                    rx_id=Config.CAN_RX_ID,
-                    tx_id=Config.CAN_TX_ID,
-                )
-            except Exception as e:
-                logger.error("Failed to initialise CAN provider: %s. Falling back to DummyProvider.", e)
-                return DummyProvider()
-
-        logger.warning(
-            "Unknown IO provider '%s'. Falling back to DummyProvider.",
-            provider_name
+    def _create_can_provider(self) -> CANProvider:
+        logger.info(
+            "Initializing CAN Provider (channel=%s bitrate=%d rx=0x%X tx=0x%X)",
+            Config.CAN_CHANNEL, Config.CAN_BITRATE, Config.CAN_RX_ID, Config.CAN_TX_ID,
         )
-        return DummyProvider()
+        return CANProvider(
+            channel=Config.CAN_CHANNEL,
+            bitrate=Config.CAN_BITRATE,
+            rx_id=Config.CAN_RX_ID,
+            tx_id=Config.CAN_TX_ID,
+        )
 
     def _shutdown(self):
         """Cleanly stop background workers before process exit."""
         logger.info("Application shutting down...")
-        if self.simulator is not None:
-            self.simulator.stop()
-            self.simulator.join(timeout=2.0)
-
-        provider = getattr(self.io_manager, "provider", None)
-        if provider is not None and hasattr(provider, "stop"):
-            provider.stop()
+        if hasattr(self.io_manager.provider, "stop"):
+            self.io_manager.provider.stop()
 
 
 if __name__ == '__main__':

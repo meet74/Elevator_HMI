@@ -18,13 +18,7 @@ class Config:
     LOG_TO_FILE = os.getenv('ELEVATOR_LOG_TO_FILE', 'false').lower() == 'true'
     LOG_DIR = os.getenv('ELEVATOR_LOG_DIR', 'logs')
 
-    # Simulator configuration
-    SIMULATOR_ENABLED = os.getenv('ELEVATOR_SIMULATOR', 'true').lower() == 'true'
-    SIMULATOR_FLOOR_TIME = float(os.getenv('ELEVATOR_FLOOR_TIME', '1.5'))
-    SIMULATOR_DOOR_TIME = float(os.getenv('ELEVATOR_DOOR_TIME', '1.5'))
-    IO_PROVIDER = os.getenv('ELEVATOR_IO_PROVIDER', 'dummy').lower()
-
-    # CAN bus configuration (used when IO_PROVIDER=can)
+    # CAN bus configuration
     CAN_CHANNEL = os.getenv('ELEVATOR_CAN_CHANNEL', 'can0')
     CAN_BITRATE = int(os.getenv('ELEVATOR_CAN_BITRATE', '500000'))
     CAN_RX_ID = int(os.getenv('ELEVATOR_CAN_RX_ID', '0x100'), 16)
@@ -51,10 +45,10 @@ class Config:
         """Return configuration summary for logging"""
         return {
             'database_type': cls.DATABASE_TYPE,
-            'simulator_enabled': cls.SIMULATOR_ENABLED,
-            'io_provider': cls.IO_PROVIDER,
             'can_channel': cls.CAN_CHANNEL,
             'can_bitrate': cls.CAN_BITRATE,
+            'can_rx_id': hex(cls.CAN_RX_ID),
+            'can_tx_id': hex(cls.CAN_TX_ID),
             'log_level': cls.LOG_LEVEL,
             'default_theme': cls.DEFAULT_THEME
         }

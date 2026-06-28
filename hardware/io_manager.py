@@ -3,12 +3,10 @@ IO Manager - High-level API for 32-bit IO register
 
 Provides getData()/setData() API as specified, plus helper methods
 for safety checks, floor detection, and direction reading.
-
-Accepts a data provider (DummyProvider for dev, real hardware for prod).
 """
 from typing import Optional, Dict
 from core.logging_config import get_logger
-from hardware.io_map import IOBit, IOType, IO_INFO, SAFETY_BITS, FLOOR_BITS, CAR_CALL_BITS, RD_BITS
+from hardware.io_map import IOBit, SAFETY_BITS, FLOOR_BITS, CAR_CALL_BITS, RD_BITS
 
 logger = get_logger('io_manager')
 
@@ -16,9 +14,8 @@ logger = get_logger('io_manager')
 class IOManager:
     """High-level IO manager for elevator controller communication"""
 
-    def __init__(self, provider=None):
-        from hardware.dummy_provider import DummyProvider
-        self.provider = provider or DummyProvider()
+    def __init__(self, provider):
+        self.provider = provider
         self._write_data: int = 0
 
     def getData(self) -> int:
