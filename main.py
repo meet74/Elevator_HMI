@@ -23,7 +23,7 @@ setup_logging(
     log_to_file=Config.LOG_TO_FILE,
     log_dir=Config.LOG_DIR
 )
-logger = get_logger('main')
+logger = get_logger('main') 
 
 
 class ElevatorApp(QApplication):
