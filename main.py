@@ -105,6 +105,23 @@ class ElevatorApp(QApplication):
             logger.info("Initializing IO Manager with Dummy Provider")
             return DummyProvider()
 
+        if provider_name == 'can':
+            try:
+                from hardware.can_provider import CANProvider
+                logger.info(
+                    "Initializing IO Manager with CAN Provider (channel=%s bitrate=%d)",
+                    Config.CAN_CHANNEL, Config.CAN_BITRATE,
+                )
+                return CANProvider(
+                    channel=Config.CAN_CHANNEL,
+                    bitrate=Config.CAN_BITRATE,
+                    rx_id=Config.CAN_RX_ID,
+                    tx_id=Config.CAN_TX_ID,
+                )
+            except Exception as e:
+                logger.error("Failed to initialise CAN provider: %s. Falling back to DummyProvider.", e)
+                return DummyProvider()
+
         logger.warning(
             "Unknown IO provider '%s'. Falling back to DummyProvider.",
             provider_name
