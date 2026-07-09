@@ -12,6 +12,7 @@ import struct
 import threading
 import time
 from core.logging_config import get_logger
+from hardware.io_map import IO_INFO
 
 logger = get_logger('can_provider')
 
@@ -46,16 +47,33 @@ class CANProvider:
         self._rx_thread.start()
 
     def _rx_loop(self):
+        _prev_value = None
         while self._running:
             try:
                 msg = self._bus.recv(timeout=1.0)
                 if msg is None:
                     continue
-                if msg.arbitration_id == self._rx_id and len(msg.data) >= 4:
-                    value = struct.unpack_from('>I', msg.data)[0]
-                    with self._lock:
-                        self._rx_data = value
-                        self._last_rx = time.time()
+
+                hex_bytes = ' '.join(f'{b:02X}' for b in msg.data)
+                logger.debug("CAN RX  id=0x%03X  dlc=%d  data=[%s]",
+                             msg.arbitration_id, msg.dlc, hex_bytes)
+
+                if msg.arbitration_id != self._rx_id or len(msg.data) < 4:
+                    logger.info("CAN RX  UNKNOWN id=0x%03X  data=[%s]",
+                                msg.arbitration_id, hex_bytes)
+                    continue
+
+                value = struct.unpack_from('>I', msg.data)[0]
+                with self._lock:
+                    self._rx_data = value
+                    self._last_rx = time.time()
+
+                if value != _prev_value:
+                    _prev_value = value
+                    active = [info[0] for bit, info in IO_INFO.items() if value & (1 << bit)]
+                    logger.info("CAN RX  0x%03X  raw=0x%08X  bits=[%s]",
+                                self._rx_id, value, ', '.join(active))
+
             except Exception as e:
                 if self._running:
                     logger.error("CAN RX error: %s", e)
@@ -73,6 +91,10 @@ class CANProvider:
         )
         try:
             self._bus.send(msg)
+            hex_bytes = ' '.join(f'{b:02X}' for b in payload)
+            active = [info[0] for bit, info in IO_INFO.items() if data & (1 << bit)]
+            logger.info("CAN TX  0x%03X  raw=0x%08X  bits=[%s]",
+                        self._tx_id, data & 0xFFFFFFFF, ', '.join(active))
         except Exception as e:
             logger.error("CAN TX error: %s", e)
 

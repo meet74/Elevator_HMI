@@ -25,11 +25,6 @@ class NullDatabase:
         logger.info("="*50)
         self._settings: dict = {}
 
-    def send_command(self, command_type, payload=None):
-        """Log command instead of saving to database"""
-        logger.debug(f"[DB] Command: {command_type} | Payload: {payload}")
-        return None
-
     def get_setting(self, key):
         """Return in-memory setting, falling back to defaults"""
         if key in self._settings:

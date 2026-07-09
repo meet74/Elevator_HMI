@@ -52,7 +52,7 @@ class ElevatorApp(QApplication):
             self.db = NullDatabase()
 
         # State machine
-        self.sm = ElevatorStateMachine(self.db)
+        self.sm = ElevatorStateMachine()
 
         # IO Manager — always uses CAN provider
         self.io_manager = IOManager(provider=self._create_can_provider())

@@ -22,8 +22,7 @@ class ElevatorState(Enum):
 class ElevatorStateMachine:
     """Core state machine for elevator HMI"""
 
-    def __init__(self, db: Optional[object] = None) -> None:
-        # self.db = db  # COMMENTED OUT - No database
+    def __init__(self) -> None:
         self._lock = threading.RLock()
         self._state: ElevatorState = ElevatorState.IDLE  # Start as IDLE for testing
         self._floor: int = 1  # Start at floor 1
@@ -31,7 +30,7 @@ class ElevatorStateMachine:
         self._last_heartbeat: Optional[float] = None
         self._safety_ready: bool = False  # Safety circuit status from IO
 
-        logger.info("State Machine initialized (NO DATABASE)")
+        logger.info("State Machine initialized")
         logger.info(f"Current Floor: {self.floor}")
         logger.info(f"State: {self.state.value}")
 
@@ -100,11 +99,8 @@ class ElevatorStateMachine:
                 logger.info(f"Already at Floor {floor}")
                 return
 
-            # Set target (no database call)
             self._target_floor = floor
-        # self.db.send_command("floor", floor)  # COMMENTED OUT
         logger.info(f"Target floor set: {floor}")
-        logger.debug("Database command skipped (simplified mode)")
 
     def request_door_open(self) -> None:
         """Request door open - DIRECT STATE CHANGE"""
@@ -112,10 +108,8 @@ class ElevatorStateMachine:
 
         with self._lock:
             if self._state == ElevatorState.IDLE:
-                # Direct state change instead of database
                 self._state = ElevatorState.DOOR_OPENING
                 logger.info("State changed to: DOOR_OPENING")
-                # self.db.send_command("open")  # COMMENTED OUT
             else:
                 logger.warning(f"Cannot open door - State: {self._state.value}")
 
@@ -125,17 +119,14 @@ class ElevatorStateMachine:
 
         with self._lock:
             if self._state == ElevatorState.DOOR_OPEN:
-                # Direct state change instead of database
                 self._state = ElevatorState.DOOR_CLOSING
                 logger.info("State changed to: DOOR_CLOSING")
-                # self.db.send_command("close")  # COMMENTED OUT
             else:
                 logger.warning(f"Cannot close door - State: {self._state.value}")
 
     def request_emergency(self) -> None:
         """Emergency stop request - DIRECT STATE CHANGE"""
         logger.error("EMERGENCY REQUEST")
-        # self.db.send_command("emergency")  # COMMENTED OUT
         with self._lock:
             self._state = ElevatorState.EMERGENCY
             self._target_floor = None
@@ -181,3 +172,4 @@ class ElevatorStateMachine:
                         # Just arrived
                         self._state = ElevatorState.IDLE
                         self._target_floor = None
+                        io_manager.clear_car_call(floor)
