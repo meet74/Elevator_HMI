@@ -17,7 +17,7 @@ To watch the HMI's replies, open a receive/trace view in Cangaroo filtered on ID
 Here's the full set, in the same tab-separated format as your file — you can paste these straight into cangaroo_data.txt (remember: Address = 0x100 for all of these, DLC 8, External ID/RTR/FD unchecked):
 
 
---- Idle, doors closed, at each floor ---
+-- Idle, doors closed, at each floor --
 Safe + idle at floor 1, doors closed	01 C0 00 9F 00 00 00 00
 Safe + idle at floor 2, doors closed	01 C0 01 1F 00 00 00 00
 Safe + idle at floor 3, doors closed	01 C0 02 1F 00 00 00 00
