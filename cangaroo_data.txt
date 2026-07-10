@@ -1,0 +1,56 @@
+In Cangaroo you set the ID and DLC separately from the data bytes — the app only reads the first 4 bytes, so just pad the other 4 with 00. Set ID = 0x100, DLC = 8, and use these 8-byte payloads:
+
+Scenario	8 bytes (space-separated, as you'd type in Cangaroo's data grid)
+Safe + idle at floor 1, doors closed	01 C0 00 9F 00 00 00 00
+Safe + idle at floor 2, doors OPEN	01 E0 01 1F 00 00 00 00
+Safe + moving UP	01 C0 00 2F 00 00 00 00
+Safe + moving DOWN	01 C0 00 4F 00 00 00 00
+Safety circuit dropped → FAULT	01 C0 00 97 00 00 00 00
+Arrived at floor 3 → IDLE	01 C0 02 1F 00 00 00 00
+Only bytes 0–3 (the first four) matter — that's struct.unpack_from('>I', msg.data)[0] in can_provider.py. Bytes 4–7 can be anything; 00 00 00 00 is fine.
+
+Same test sequence as before applies — just make sure Cangaroo is set to transmit ID 0x100 (not 0x000, which is what your earlier test frame used and why the app reported DISCONNECTED/unknown-ID).
+
+To watch the HMI's replies, open a receive/trace view in Cangaroo filtered on ID 0x101 — that's ELEVATOR_CAN_TX_ID, where car calls (C1–C4), buzzer (BZ), and emergency light (EL) bits will show up when you press buttons in the UI.
+
+
+Here's the full set, in the same tab-separated format as your file — you can paste these straight into cangaroo_data.txt (remember: Address = 0x100 for all of these, DLC 8, External ID/RTR/FD unchecked):
+
+
+--- Idle, doors closed, at each floor ---
+Safe + idle at floor 1, doors closed	01 C0 00 9F 00 00 00 00
+Safe + idle at floor 2, doors closed	01 C0 01 1F 00 00 00 00
+Safe + idle at floor 3, doors closed	01 C0 02 1F 00 00 00 00
+Safe + idle at floor 4, doors closed	01 C0 04 1F 00 00 00 00
+
+--- Idle, doors OPEN, at each floor ---
+Safe + idle at floor 1, doors OPEN	01 E0 00 9F 00 00 00 00
+Safe + idle at floor 2, doors OPEN	01 E0 01 1F 00 00 00 00
+Safe + idle at floor 3, doors OPEN	01 E0 02 1F 00 00 00 00
+Safe + idle at floor 4, doors OPEN	01 E0 04 1F 00 00 00 00
+
+--- Moving between floors ---
+Safe + moving UP	01 C0 00 2F 00 00 00 00
+Safe + moving DOWN	01 C0 00 4F 00 00 00 00
+
+--- Safety faults (one circuit dropped at a time -> should show FAULT) ---
+Fault: MSC1 dropped	01 C0 00 9E 00 00 00 00
+Fault: MSC dropped	01 C0 00 9D 00 00 00 00
+Fault: GC1 dropped	01 C0 00 9B 00 00 00 00
+Fault: GC dropped	01 C0 00 97 00 00 00 00
+Fault: TLC dropped	01 80 00 9F 00 00 00 00
+Fault: LT dropped	01 40 00 9F 00 00 00 00
+Fault: UT dropped	00 C0 00 9F 00 00 00 00
+Fault: everything zero (power-up / worst case)	00 00 00 00 00 00 00 00
+
+--- Recovery: back to safe + idle at floor 1 ---
+Safe + idle at floor 1 (recovery)	01 C0 00 9F 00 00 00 00
+Suggested run-through with cyclic send (200–1000ms interval):
+
+Send "idle at floor 1" → confirm IDLE, floor 1, buttons enabled.
+Press floor 3 in the UI, then switch to "moving UP" → floor 3 button should stay highlighted the whole time it's moving (this is the original multi-call fix).
+Switch to "idle at floor 3" → car call for 3 should clear, state → IDLE.
+Send any one "Fault: ... dropped" row → buttons disable, red OUT OF SERVICE banner.
+Switch back to "recovery" row → should auto-resume to IDLE.
+Stop sending entirely → after ~2s, DISCONNECTED.
+Press Emergency in the UI at any point → status should stay pinned on EMERGENCY even while you keep cycling other frames (the sticky-alarm fix) — and watch 0x101 for BZ/EL bits turning on.

@@ -60,13 +60,15 @@ class DoorIndicator(QWidget):
             "MOVING_DOWN":  t(down_key),
             "LEVELING":     t('leveling'),
             "EMERGENCY":    t('emergency'),
+            "FAULT":        t('fault'),
+            "DISCONNECTED": t('disconnected'),
         }
 
         display_text = status_map.get(state, f"● {state}")
         self.status_label.setText(display_text)
 
         # Change color based on state
-        if "EMERGENCY" in state:
+        if state in ("EMERGENCY", "FAULT", "DISCONNECTED"):
             color = "rgba(255, 80, 80, 0.95)"
             weight = "ExtraBold"
         elif "MOVING" in state or "LEVELING" in state:

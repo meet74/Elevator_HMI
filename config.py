@@ -23,6 +23,9 @@ class Config:
     CAN_BITRATE = int(os.getenv('ELEVATOR_CAN_BITRATE', '500000'))
     CAN_RX_ID = int(os.getenv('ELEVATOR_CAN_RX_ID', '0x100'), 16)
     CAN_TX_ID = int(os.getenv('ELEVATOR_CAN_TX_ID', '0x101'), 16)
+    # Seconds without a fresh frame from the controller before the HMI stops
+    # trusting its cached IO data and reports DISCONNECTED instead.
+    CAN_LINK_TIMEOUT = float(os.getenv('ELEVATOR_CAN_LINK_TIMEOUT', '2.0'))
 
     # UI configuration
     DEFAULT_THEME = os.getenv('ELEVATOR_THEME', 'roy')

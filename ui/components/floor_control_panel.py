@@ -131,10 +131,17 @@ class FloorControlPanel(QFrame):
             label_widget.setAlignment(Qt.AlignCenter)
             layout.addWidget(label_widget)
 
-        # Click handler
-        container.mousePressEvent = lambda event: self.floor_request_callback(floor)
+        # Click handler - only left-click registers a call; right/middle
+        # clicks (e.g. context-menu taps) must not trigger a floor request.
+        container.mousePressEvent = lambda event, f=floor: self._handle_click(event, f)
 
         return container
+
+    def _handle_click(self, event, floor: int) -> None:
+        """Forward a left-click on a floor button to the request callback."""
+        if event is not None and event.button() != Qt.LeftButton:
+            return
+        self.floor_request_callback(floor)
 
     def get_button(self, floor: int) -> QFrame:
         """Get button widget for specific floor"""

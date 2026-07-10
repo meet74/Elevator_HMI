@@ -122,6 +122,21 @@ class IOManager:
         """Check if door open button is pressed"""
         return self.get_bit(IOBit.DOB)
 
+    def last_rx_age(self) -> float:
+        """
+        Seconds since the last frame was received from the controller.
+        Returns 0.0 (assume fresh) if the provider doesn't track this at all,
+        so a link watchdog only trips when there's real staleness to report.
+        """
+        provider_age = getattr(self.provider, 'last_rx_age', None)
+        if provider_age is None:
+            return 0.0
+        try:
+            return provider_age()
+        except Exception:
+            logger.exception("Failed to read link age from provider")
+            return float('inf')
+
     def get_raw_binary(self) -> str:
         """Get raw 32-bit binary string for debugging"""
         data = self.getData()

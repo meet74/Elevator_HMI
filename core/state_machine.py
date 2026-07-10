@@ -1,6 +1,7 @@
 from enum import Enum
 import threading
 from typing import Optional
+from config import Config
 from core.logging_config import get_logger
 
 logger = get_logger('state_machine')
@@ -19,6 +20,20 @@ class ElevatorState(Enum):
     FAULT = "FAULT"
 
 
+# Only these floors physically exist on the car call panel (matches
+# hardware/io_map.py CAR_CALL_BITS / FLOOR_BITS).
+MIN_FLOOR = 1
+MAX_FLOOR = 4
+VALID_FLOORS = frozenset(range(MIN_FLOOR, MAX_FLOOR + 1))
+
+# States in which the car cannot safely accept a new call at all.
+_BLOCKED_CALL_STATES = frozenset({
+    ElevatorState.EMERGENCY,
+    ElevatorState.FAULT,
+    ElevatorState.DISCONNECTED,
+})
+
+
 class ElevatorStateMachine:
     """Core state machine for elevator HMI"""
 
@@ -26,7 +41,7 @@ class ElevatorStateMachine:
         self._lock = threading.RLock()
         self._state: ElevatorState = ElevatorState.IDLE  # Start as IDLE for testing
         self._floor: int = 1  # Start at floor 1
-        self._target_floor: Optional[int] = None
+        self._pending_calls: set[int] = set()  # All active car calls (multi-floor queue)
         self._last_heartbeat: Optional[float] = None
         self._safety_ready: bool = False  # Safety circuit status from IO
 
@@ -55,14 +70,23 @@ class ElevatorStateMachine:
             self._floor = value
 
     @property
-    def target_floor(self) -> Optional[int]:
+    def pending_calls(self) -> frozenset:
+        """Snapshot of every floor currently requested (car calls not yet served)."""
         with self._lock:
-            return self._target_floor
+            return frozenset(self._pending_calls)
 
-    @target_floor.setter
-    def target_floor(self, value: Optional[int]) -> None:
+    @property
+    def target_floor(self) -> Optional[int]:
+        """Read-only: nearest pending call to the current floor, for logging/back-compat.
+
+        Kept for callers that only care about a single "next stop" — real
+        dispatch order is decided by the external controller via the car
+        call IO bits, not by this HMI.
+        """
         with self._lock:
-            self._target_floor = value
+            if not self._pending_calls:
+                return None
+            return min(self._pending_calls, key=lambda f: (abs(f - self._floor), f))
 
     @property
     def last_heartbeat(self) -> Optional[float]:
@@ -84,23 +108,55 @@ class ElevatorStateMachine:
         with self._lock:
             self._safety_ready = value
 
-    def request_floor(self, floor: int) -> None:
-        """Request to go to specific floor - DIRECT STATE CHANGE"""
+    def request_floor(self, floor: int) -> bool:
+        """Register a car call for a floor.
+
+        Multiple floors can be pending at once (e.g. 3, then 2, then 4
+        pressed in quick succession) and calls are accepted while the car
+        is moving/leveling/cycling its doors — not just when idle — so a
+        press made "mid-action" is never silently dropped. Calls are only
+        refused in states where the car cannot act on them at all
+        (EMERGENCY, FAULT, DISCONNECTED) or for input that isn't a real,
+        in-range floor.
+
+        Returns True only if this call actually got newly registered.
+        Repeated presses of a floor that's already pending (or already the
+        current floor) return False so the caller knows NOT to re-send
+        anything to the hardware - otherwise mashing a button sends a fresh
+        CAN write frame per click for no reason.
+        """
+        # bool is a subclass of int - reject it explicitly so True/False
+        # can't sneak in as floor 1/0.
+        if isinstance(floor, bool) or not isinstance(floor, int):
+            logger.error(f"Ignoring floor request - not an integer floor: {floor!r}")
+            return False
+
+        if floor not in VALID_FLOORS:
+            logger.error(f"Ignoring floor request - out of range: {floor}")
+            return False
+
         logger.debug(f"UI Request: Go to Floor {floor}")
 
         with self._lock:
-            # Check if we can request floor
-            if self._state not in [ElevatorState.IDLE, ElevatorState.DOOR_OPEN]:
-                logger.warning(f"Cannot request floor - State: {self._state.value}")
-                return
+            if self._state in _BLOCKED_CALL_STATES:
+                logger.warning(f"Cannot request floor {floor} - State: {self._state.value}")
+                return False
 
-            # Check if already at target
-            if self._floor == floor:
+            # Already stationary at that floor - nothing to do.
+            if self._floor == floor and self._state in (ElevatorState.IDLE, ElevatorState.DOOR_OPEN):
                 logger.info(f"Already at Floor {floor}")
-                return
+                self._pending_calls.discard(floor)
+                return False
 
-            self._target_floor = floor
-        logger.info(f"Target floor set: {floor}")
+            if floor in self._pending_calls:
+                logger.debug(f"Floor {floor} already has a pending call - ignoring duplicate")
+                return False
+
+            self._pending_calls.add(floor)
+            pending_snapshot = sorted(self._pending_calls)
+
+        logger.info(f"Call registered for Floor {floor}. Pending calls: {pending_snapshot}")
+        return True
 
     def request_door_open(self) -> None:
         """Request door open - DIRECT STATE CHANGE"""
@@ -129,7 +185,7 @@ class ElevatorStateMachine:
         logger.error("EMERGENCY REQUEST")
         with self._lock:
             self._state = ElevatorState.EMERGENCY
-            self._target_floor = None
+            self._pending_calls.clear()
             logger.error(f"Emergency activated - State: {self._state.value}")
 
     def update_from_controller(self, state: ElevatorState, floor: int) -> None:
@@ -142,16 +198,71 @@ class ElevatorStateMachine:
         """
         Update state machine from 32-bit IO register data.
         Reads floor position, direction, and safety status from IO manager.
-        """
-        # Update safety status
-        with self._lock:
-            self._safety_ready = io_manager.is_ready()
 
-        # Update floor from IO (DZ + P1-P4)
+        This runs on a UI timer tick while someone may be riding the car, so
+        it must never let a hardware-layer surprise (a raised exception, a
+        stale/disconnected link, a dropped safety circuit) go unnoticed or
+        crash the refresh loop - any of those is treated as "stop trusting
+        this data" rather than silently carrying on with whatever was last
+        read.
+        """
+        try:
+            self._update_from_io_unsafe(io_manager)
+        except Exception:
+            logger.exception("IO update failed - treating link as down")
+            with self._lock:
+                self._state = ElevatorState.DISCONNECTED
+
+    def _update_from_io_unsafe(self, io_manager) -> None:
+        # --- Connection watchdog --------------------------------------
+        # A dead CAN link means getData() just keeps returning the last
+        # cached register forever. Detect staleness before trusting any
+        # of it, so we never show a confident-looking floor/state while
+        # actually blind to what the car is doing.
+        link_age = io_manager.last_rx_age() if hasattr(io_manager, 'last_rx_age') else 0.0
+        if link_age > Config.CAN_LINK_TIMEOUT:
+            with self._lock:
+                if self._state != ElevatorState.DISCONNECTED:
+                    if link_age == float('inf'):
+                        logger.error("Lost link to elevator controller - no frame ever received")
+                    else:
+                        logger.error(f"Lost link to elevator controller - no data for {link_age:.1f}s")
+                self._state = ElevatorState.DISCONNECTED
+            return
+
+        # Update floor from IO (DZ + P1-P4) - always reflect this, even
+        # during a fault, so a rider can still see where the car actually is.
         floor = io_manager.get_floor()
         if floor is not None:
             with self._lock:
                 self._floor = floor
+
+        # --- Safety circuit ---------------------------------------------
+        safety_ready = io_manager.is_ready()
+        with self._lock:
+            self._safety_ready = safety_ready
+
+            # The alarm is a sticky, explicitly user-triggered condition.
+            # Without this guard, the very next tick's IO-driven direction/
+            # floor logic below would silently flip _state back to
+            # MOVING_UP/IDLE/etc - erasing the alarm from the display a
+            # fraction of a second after someone pressed it. It can only be
+            # cleared by an explicit maintenance action, never by routine
+            # IO feedback.
+            if self._state == ElevatorState.EMERGENCY:
+                return
+
+            if not safety_ready:
+                if self._state != ElevatorState.FAULT:
+                    logger.error("Safety circuit not ready - blocking calls (FAULT)")
+                self._state = ElevatorState.FAULT
+                return
+
+            # Coming back from a dead link or a safety fault - resume
+            # normal operation instead of staying stuck in FAULT/DISCONNECTED.
+            if self._state in (ElevatorState.DISCONNECTED, ElevatorState.FAULT):
+                logger.info("Link/safety restored - returning to service")
+                self._state = ElevatorState.IDLE
 
         # Update direction/state from IO
         direction = io_manager.get_direction()
@@ -162,14 +273,18 @@ class ElevatorStateMachine:
             with self._lock:
                 self._state = ElevatorState.MOVING_DOWN
         elif floor is not None:
-            # In door zone, not moving
-            if io_manager.is_door_open_pressed():
-                with self._lock:
-                    self._state = ElevatorState.DOOR_OPEN
-            else:
-                with self._lock:
-                    if self._state in (ElevatorState.MOVING_UP, ElevatorState.MOVING_DOWN):
-                        # Just arrived
-                        self._state = ElevatorState.IDLE
-                        self._target_floor = None
-                        io_manager.clear_car_call(floor)
+            # In door zone, not moving. A floor's call is served the moment
+            # we're confirmed stationary there - this deliberately does NOT
+            # require having first observed a MOVING_UP/MOVING_DOWN reading,
+            # since that's a transient condition a 200ms poll can miss
+            # (e.g. a very short hop, or the UI thread getting delayed).
+            # Any other still-pending floors are untouched.
+            door_open = io_manager.is_door_open_pressed()
+            with self._lock:
+                self._state = ElevatorState.DOOR_OPEN if door_open else ElevatorState.IDLE
+                served = floor in self._pending_calls
+                if served:
+                    self._pending_calls.discard(floor)
+
+            if served:
+                io_manager.clear_car_call(floor)

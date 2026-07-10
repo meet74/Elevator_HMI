@@ -250,7 +250,7 @@ class MainScreen(QWidget):
                 border: 2px solid rgba(220, 53, 69, 0.8);
             }
         """)
-        self.emergency_btn_widget.clicked.connect(self.sm.request_emergency)
+        self.emergency_btn_widget.clicked.connect(self._trigger_emergency)
 
         layout.addWidget(self.emergency_btn_widget)
 
@@ -278,8 +278,13 @@ class MainScreen(QWidget):
         if self.door_indicator:
             self.door_indicator.update_status(state)
 
-        # Enable/disable floor buttons
-        can_press = state in ["IDLE", "DOOR_OPEN"]
+        # Floor calls are accepted in almost every state - a real car
+        # accepts calls while moving, leveling, or cycling its doors so a
+        # press made mid-action is never dropped. Only refuse input in
+        # states where the car cannot act on a call at all.
+        can_press = state not in ("EMERGENCY", "FAULT", "DISCONNECTED")
+
+        pending_calls = self.sm.pending_calls if hasattr(self.sm, 'pending_calls') else frozenset()
 
         for floor in range(1, 5):
             btn = self.floor_control_panel.get_button(floor)
@@ -292,9 +297,9 @@ class MainScreen(QWidget):
             else:
                 btn.setCursor(Qt.ForbiddenCursor)
 
-            # Determine button state
-            is_target = (hasattr(self.sm, 'target_floor') and
-                        self.sm.target_floor == floor)
+            # Determine button state - every floor with a pending call is
+            # highlighted, not just a single "next stop".
+            is_target = floor in pending_calls
             is_current = (current_floor == floor)
 
             # Apply styling based on state - Backlit indicator for active buttons
@@ -536,9 +541,46 @@ class MainScreen(QWidget):
         """Backward-compat wrapper — calls refresh_settings()."""
         self.refresh_settings()
 
-    def _request_floor(self, floor: int) -> None:
-        """Handle floor request - update both state machine and IO manager"""
-        self.sm.request_floor(floor)
+    def _trigger_emergency(self) -> None:
+        """Handle the emergency button - flag the alarm locally AND actually
+        tell the controller about it (buzzer + emergency light), since a
+        local-only flag would give a trapped passenger no real help.
+        """
+        try:
+            self.sm.request_emergency()
+        except Exception:
+            logger.exception("Failed to set EMERGENCY state")
+
         if self.io_manager:
-            self.io_manager.request_car_call(floor)
+            try:
+                self.io_manager.request_buzzer(True)
+                self.io_manager.request_emergency_light(True)
+            except Exception:
+                logger.exception("Failed to signal alarm to IO (buzzer/emergency light)")
+
+    def _request_floor(self, floor: int) -> None:
+        """Handle floor request - update both state machine and IO manager.
+
+        Runs as a Qt mouse-event slot, so any unexpected error is caught
+        and logged rather than propagating into the event loop and taking
+        the whole HMI down over a single button press.
+        """
+        try:
+            newly_registered = self.sm.request_floor(floor)
+        except Exception:
+            logger.exception(f"Failed to register floor request for floor {floor}")
+            return
+
+        # Only push to hardware when this call is actually new - otherwise
+        # mashing an already-pending (or already-current) floor button would
+        # fire a fresh CAN write frame per click for a call that's already
+        # latched, uselessly flooding the bus.
+        if not newly_registered:
+            return
+
+        if self.io_manager:
+            try:
+                self.io_manager.request_car_call(floor)
+            except Exception:
+                logger.exception(f"Failed to send car call to IO for floor {floor}")
 
