@@ -6,7 +6,9 @@ for safety checks, floor detection, and direction reading.
 """
 from typing import Optional, Dict
 from core.logging_config import get_logger
-from hardware.io_map import IOBit, SAFETY_BITS, FLOOR_BITS, CAR_CALL_BITS, RD_BITS
+from hardware.io_map import (
+    IOBit, SAFETY_BITS, FLOOR_BITS, CAR_CALL_BITS, RD_BITS, format_io_table,
+)
 
 logger = get_logger('io_manager')
 
@@ -21,6 +23,11 @@ class IOManager:
     def __init__(self, provider):
         self.provider = provider
         self._write_data: int = 0
+        # Last register value that produced an "impossible pattern" error,
+        # per check - used to log each distinct bad register once instead
+        # of once per 200ms tick for as long as the fault persists.
+        self._last_bad_floor_data: Optional[int] = None
+        self._last_bad_dir_data: Optional[int] = None
 
     def getData(self) -> int:
         """
@@ -96,10 +103,22 @@ class IOManager:
         if not (data & (1 << IOBit.DZ)):
             return None  # Not in door zone
 
-        for floor, bit in FLOOR_BITS.items():
-            if data & (1 << bit):
-                return floor
-        return None
+        floors = [floor for floor, bit in FLOOR_BITS.items() if data & (1 << bit)]
+        if len(floors) > 1:
+            # Physically impossible - the car cannot be at two floors at
+            # once. Sensor/wiring fault: report no floor rather than
+            # silently picking one. Logged once per distinct bad register,
+            # not on every 200ms tick.
+            if data != self._last_bad_floor_data:
+                self._last_bad_floor_data = data
+                logger.error(
+                    "Impossible floor reading: DZ=1 with P%s all set "
+                    "(raw=0x%010X) - sensor/wiring fault, ignoring floor",
+                    '+P'.join(str(f) for f in floors), data)
+                logger.debug("Bad register decode:\n%s", format_io_table(data))
+            return None
+        self._last_bad_floor_data = None
+        return floors[0] if floors else None
 
     def get_floor_ready(self, data: Optional[int] = None) -> Optional[int]:
         """
@@ -122,9 +141,24 @@ class IOManager:
         """
         if data is None:
             data = self.getData()
-        if data & (1 << IOBit.UL):
+        up = bool(data & (1 << IOBit.UL))
+        down = bool(data & (1 << IOBit.DL))
+        if up and down:
+            # Physically impossible - can't move both ways. Sensor/wiring
+            # fault: report no direction rather than silently picking UP.
+            # Logged once per distinct bad register (see get_floor).
+            if data != self._last_bad_dir_data:
+                self._last_bad_dir_data = data
+                logger.error(
+                    "Impossible direction reading: UL and DL both set "
+                    "(raw=0x%010X) - sensor/wiring fault, ignoring direction",
+                    data)
+                logger.debug("Bad register decode:\n%s", format_io_table(data))
+            return None
+        self._last_bad_dir_data = None
+        if up:
             return "UP"
-        if data & (1 << IOBit.DL):
+        if down:
             return "DOWN"
         return None
 
