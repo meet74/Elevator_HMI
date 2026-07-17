@@ -53,6 +53,14 @@ class Config:
     # command from latching forever when no confirmation ever arrives.
     DOOR_CMD_PULSE = float(os.getenv('ELEVATOR_DOOR_CMD_PULSE', '1.0'))
 
+    # HMI-alive signal: when > 0, IOManager.tick() retransmits the current
+    # write register every N seconds so the controller sees a fresh frame
+    # at a known cadence and can run its own watchdog (a dead Pi with a
+    # command bit latched is otherwise indistinguishable from a quiet one).
+    # 0 disables. Ships disabled: coordinate the cadence and the
+    # controller-side timeout with firmware before enabling.
+    TX_HEARTBEAT = float(os.getenv('ELEVATOR_TX_HEARTBEAT', '0'))
+
     # UI configuration
     DEFAULT_THEME = os.getenv('ELEVATOR_THEME', 'roy')
     FULLSCREEN = os.getenv('ELEVATOR_FULLSCREEN', 'true').lower() == 'true'

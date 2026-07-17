@@ -34,6 +34,9 @@ class IOManager:
         # mutually exclusive); None while neither is asserted. Drives the
         # tick() pulse backstop.
         self._door_cmd_since: Optional[float] = None
+        # When the write register last went out - drives the optional TX
+        # heartbeat (Config.TX_HEARTBEAT > 0).
+        self._last_tx: float = time.time()
 
     def getData(self) -> int:
         """
@@ -49,6 +52,7 @@ class IOManager:
         """
         self._write_data = x & _REGISTER_MASK
         self.provider.write(self._write_data)
+        self._last_tx = time.time()
 
     # --- Bit-level helpers ---
 
@@ -290,21 +294,30 @@ class IOManager:
         door. After Config.DOOR_CMD_PULSE seconds any still-asserted DO/DC
         is dropped in one combined write. Writes nothing when there is
         nothing to clear.
+
+        TX heartbeat: with Config.TX_HEARTBEAT > 0, the current write
+        register is retransmitted every N seconds so the controller can
+        distinguish "HMI quiet" from "HMI dead". Disabled by default.
         """
-        if self._door_cmd_since is None:
-            return
-        if time.time() - self._door_cmd_since <= Config.DOOR_CMD_PULSE:
-            return
-        updates = {
-            bit: False
-            for bit in (IOBit.DO, IOBit.DC)
-            if self._write_data & (1 << bit)
-        }
-        self._door_cmd_since = None
-        if updates:
-            logger.info("Door command pulse elapsed - clearing %s",
-                        ', '.join(b.name for b in updates))
-            self._set_bits(updates)
+        now = time.time()
+
+        if (self._door_cmd_since is not None
+                and now - self._door_cmd_since > Config.DOOR_CMD_PULSE):
+            updates = {
+                bit: False
+                for bit in (IOBit.DO, IOBit.DC)
+                if self._write_data & (1 << bit)
+            }
+            self._door_cmd_since = None
+            if updates:
+                logger.info("Door command pulse elapsed - clearing %s",
+                            ', '.join(b.name for b in updates))
+                self._set_bits(updates)
+
+        if (Config.TX_HEARTBEAT > 0
+                and now - self._last_tx >= Config.TX_HEARTBEAT):
+            logger.debug("TX heartbeat - retransmitting write register")
+            self.setData(self._write_data)
 
     def last_rx_age(self) -> float:
         """
