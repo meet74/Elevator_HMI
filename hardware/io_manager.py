@@ -65,15 +65,23 @@ class IOManager:
 
     # --- Business logic ---
 
-    def is_ready(self) -> bool:
+    # The read helpers below all take an optional `data` snapshot. The RX
+    # thread can swap the cached register between two provider reads, so a
+    # caller making several decisions in one tick must read the register
+    # once and pass that same value into every helper - otherwise a single
+    # tick can mix bits from two different frames. With data=None each
+    # helper does its own fresh read (backward compatible).
+
+    def is_ready(self, data: Optional[int] = None) -> bool:
         """
         Check if elevator is READY.
         READY when MSC1, MSC, GC1, GC, TLC, LT, UT are all "1".
         """
-        data = self.getData()
+        if data is None:
+            data = self.getData()
         return all(data & (1 << bit) for bit in SAFETY_BITS)
 
-    def get_floor(self) -> Optional[int]:
+    def get_floor(self, data: Optional[int] = None) -> Optional[int]:
         """
         Detect current floor from IO register.
         DZ must be "1", then check P1-P4:
@@ -83,7 +91,8 @@ class IOManager:
           DZ=1 && P4=1 → Floor 4
         Returns None if not in door zone.
         """
-        data = self.getData()
+        if data is None:
+            data = self.getData()
         if not (data & (1 << IOBit.DZ)):
             return None  # Not in door zone
 
@@ -92,31 +101,34 @@ class IOManager:
                 return floor
         return None
 
-    def get_floor_ready(self) -> Optional[int]:
+    def get_floor_ready(self, data: Optional[int] = None) -> Optional[int]:
         """
         "Floor N Ready": safety circuit READY (see is_ready) AND the car is
         confirmed in the door zone at floor N (DZ + Pn). Returns the floor
         number, or None if not ready or not settled in a door zone.
         """
-        if not self.is_ready():
+        if data is None:
+            data = self.getData()
+        if not self.is_ready(data):
             return None
-        return self.get_floor()
+        return self.get_floor(data)
 
-    def get_direction(self) -> Optional[str]:
+    def get_direction(self, data: Optional[int] = None) -> Optional[str]:
         """
         Detect movement direction from IO register.
         UL = "1" → Going Up
         DL = "1" → Going Down
         Returns None if stationary.
         """
-        data = self.getData()
+        if data is None:
+            data = self.getData()
         if data & (1 << IOBit.UL):
             return "UP"
         if data & (1 << IOBit.DL):
             return "DOWN"
         return None
 
-    def get_gate_status(self) -> Optional[str]:
+    def get_gate_status(self, data: Optional[int] = None) -> Optional[str]:
         """
         Diagnose which part of the safety circuit is open while the car is
         settled at a floor (TLC, LT, UT, DZ all "1" and one of P1-P4 "1"):
@@ -129,7 +141,8 @@ class IOManager:
         not at a floor, or multiple circuits open at once) - this is a
         diagnostic readout, not part of the core elevator state.
         """
-        data = self.getData()
+        if data is None:
+            data = self.getData()
 
         def bit_set(b: IOBit) -> bool:
             return bool(data & (1 << b))
@@ -182,9 +195,11 @@ class IOManager:
         """Set/clear emergency light bit"""
         self.set_bit(IOBit.EL, on)
 
-    def is_door_open_pressed(self) -> bool:
+    def is_door_open_pressed(self, data: Optional[int] = None) -> bool:
         """Check if door open button is pressed"""
-        return self.get_bit(IOBit.DOB)
+        if data is None:
+            data = self.getData()
+        return bool(data & (1 << IOBit.DOB))
 
     def request_door_open(self) -> None:
         """Command the physical door to open (HMI -> Controller).

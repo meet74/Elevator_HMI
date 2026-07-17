@@ -242,15 +242,21 @@ class ElevatorStateMachine:
                 self._state = ElevatorState.DISCONNECTED
             return
 
+        # One register snapshot per tick. The CAN RX thread can swap the
+        # cached register between two provider reads, so every helper call
+        # below must interpret this same value - otherwise a single tick
+        # could mix bits from two different frames (torn read).
+        snapshot = io_manager.getData()
+
         # Update floor from IO (DZ + P1-P4) - always reflect this, even
         # during a fault, so a rider can still see where the car actually is.
-        floor = io_manager.get_floor()
+        floor = io_manager.get_floor(snapshot)
         if floor is not None:
             with self._lock:
                 self._floor = floor
 
         # --- Safety circuit ---------------------------------------------
-        safety_ready = io_manager.is_ready()
+        safety_ready = io_manager.is_ready(snapshot)
         with self._lock:
             self._safety_ready = safety_ready
 
@@ -277,7 +283,7 @@ class ElevatorStateMachine:
                 self._state = ElevatorState.IDLE
 
         # Update direction/state from IO
-        direction = io_manager.get_direction()
+        direction = io_manager.get_direction(snapshot)
         if direction == "UP":
             with self._lock:
                 if self._state != ElevatorState.MOVING_UP:
@@ -295,7 +301,7 @@ class ElevatorStateMachine:
             # since that's a transient condition a 200ms poll can miss
             # (e.g. a very short hop, or the UI thread getting delayed).
             # Any other still-pending floors are untouched.
-            door_open = io_manager.is_door_open_pressed()
+            door_open = io_manager.is_door_open_pressed(snapshot)
             with self._lock:
                 new_state = ElevatorState.DOOR_OPEN if door_open else ElevatorState.IDLE
                 if self._state != new_state:
