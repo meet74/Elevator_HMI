@@ -22,12 +22,13 @@ sudo apt-get install -y \
     libxcb-xinerama0 libxcb-cursor0
 
 
-if [ ! -d venv ]; then
-    python3 -m venv venv
+# Single canonical venv path: .venv (matches run_can.sh and scripts/run.sh)
+if [ ! -d .venv ]; then
+    python3 -m venv .venv
 fi
 
 
-source venv/bin/activate
+source .venv/bin/activate
 pip install --upgrade pip
 pip install -r requirements.txt
 
