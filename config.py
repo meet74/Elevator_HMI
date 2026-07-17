@@ -61,6 +61,13 @@ class Config:
     # controller-side timeout with firmware before enabling.
     TX_HEARTBEAT = float(os.getenv('ELEVATOR_TX_HEARTBEAT', '0'))
 
+    # STM32 wire byte order (fix-spec Q2): 'big' = current assumption,
+    # MSC1 arrives in byte[7]; 'little' = firmware memcpy()s a
+    # little-endian register, MSC1 arrives in byte[0] and every bit is
+    # mirrored. UNCONFIRMED until the Q2 bench test in
+    # docs/OPEN_QUESTIONS.md is run on first hardware contact.
+    CAN_BYTE_ORDER = os.getenv('ELEVATOR_CAN_BYTE_ORDER', 'big').lower()
+
     # UI configuration
     DEFAULT_THEME = os.getenv('ELEVATOR_THEME', 'roy')
     FULLSCREEN = os.getenv('ELEVATOR_FULLSCREEN', 'true').lower() == 'true'

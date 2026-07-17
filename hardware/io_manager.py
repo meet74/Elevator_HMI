@@ -34,6 +34,11 @@ class IOManager:
         # mutually exclusive); None while neither is asserted. Drives the
         # tick() pulse backstop.
         self._door_cmd_since: Optional[float] = None
+        logger.warning(
+            "Write-frame bit positions UNCONFIRMED (fix-spec Q3): 1C-4C/BUZ "
+            "sent at bits 24-28, DC/DO at 20-21 borrowed from spares - "
+            "confirm with firmware before any write-path testing "
+            "(docs/OPEN_QUESTIONS.md)")
         # When the write register last went out - drives the optional TX
         # heartbeat (Config.TX_HEARTBEAT > 0).
         self._last_tx: float = time.time()

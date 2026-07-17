@@ -59,6 +59,12 @@ class ElevatorStateMachine:
         logger.info(f"Current Floor: {self.floor}")
         logger.info(f"State: {self.state.value}")
 
+        logger.warning(
+            "UL/DL semantics UNCONFIRMED (fix-spec Q1): treated as continuous "
+            "direction signals for the whole trip; if they only pulse in the "
+            "leveling zone the display will show IDLE mid-travel - confirm "
+            "with the hardware team (docs/OPEN_QUESTIONS.md)")
+
         if Config.DOOR_POS_BIT is None:
             logger.warning(
                 "WARNING: no door-position feedback bit - door state is "

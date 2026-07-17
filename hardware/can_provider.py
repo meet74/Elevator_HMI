@@ -16,6 +16,7 @@ CAN IDs (configurable via env vars):
 import struct
 import threading
 import time
+from config import Config
 from core.logging_config import get_logger
 from hardware.io_map import IO_INFO, format_io_table
 
@@ -38,6 +39,20 @@ class CANProvider:
 
         self._rx_id = rx_id
         self._tx_id = tx_id
+        # Q2 (fix-spec): the frame byte order is UNCONFIRMED against
+        # firmware. 'big' keeps the historical assumption (MSC1 in
+        # byte[7]); 'little' handles an STM32 memcpy of a little-endian
+        # register (MSC1 in byte[0]). Applies to both RX decode and TX
+        # pack so the two stay consistent.
+        if Config.CAN_BYTE_ORDER not in ('big', 'little'):
+            logger.error("Invalid ELEVATOR_CAN_BYTE_ORDER=%r - falling back to 'big'",
+                         Config.CAN_BYTE_ORDER)
+        self._byte_fmt = '<Q' if Config.CAN_BYTE_ORDER == 'little' else '>Q'
+        logger.warning(
+            "CAN byte order '%s' (ELEVATOR_CAN_BYTE_ORDER) is UNCONFIRMED "
+            "against firmware - run the Q2 bench test in docs/OPEN_QUESTIONS.md "
+            "on first hardware contact",
+            'little' if self._byte_fmt == '<Q' else 'big')
         self._rx_data: int = 0
         self._lock = threading.Lock()
         self._running = True
@@ -77,7 +92,7 @@ class CANProvider:
                                  msg.arbitration_id, hex_bytes)
                     continue
 
-                value = struct.unpack_from('>Q', msg.data)[0] & _REGISTER_MASK
+                value = struct.unpack_from(self._byte_fmt, msg.data)[0] & _REGISTER_MASK
                 with self._lock:
                     self._rx_data = value
                     self._last_rx = time.time()
@@ -106,7 +121,7 @@ class CANProvider:
 
     def write(self, data: int) -> None:
         masked = data & _REGISTER_MASK
-        payload = struct.pack('>Q', masked)
+        payload = struct.pack(self._byte_fmt, masked)
         msg = self._can.Message(
             arbitration_id=self._tx_id,
             data=payload,
