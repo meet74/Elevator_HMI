@@ -1,3 +1,6 @@
+import hashlib
+import os
+
 from core.logging_config import get_logger
 
 logger = get_logger('database')
@@ -12,7 +15,6 @@ class NullDatabase:
     _DEFAULTS = {
         'theme': 'roy',
         'language': 'en',
-        'admin_password': 'admin123',
     }
 
     def __init__(self):
@@ -37,5 +39,15 @@ class NullDatabase:
         logger.debug(f"[DB] Setting: {key} = {value}")
 
     def verify_password(self, password):
-        """Simple password check for dev"""
-        return password == "admin123"
+        """Dev-only password check - no hardcoded literal in source.
+
+        A password set this session via set_setting('admin_password',
+        sha256) wins; otherwise the expected password comes from the
+        ELEVATOR_DEV_ADMIN_PASSWORD env var. With neither present, admin
+        login is simply disabled in dev.
+        """
+        stored = self._settings.get('admin_password')
+        if stored is not None:
+            return stored == hashlib.sha256(password.encode()).hexdigest()
+        expected = os.getenv('ELEVATOR_DEV_ADMIN_PASSWORD')
+        return bool(expected) and password == expected

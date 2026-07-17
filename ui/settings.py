@@ -1,8 +1,10 @@
+import hashlib
+
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QPushButton,
     QLabel, QComboBox, QFrame, QScrollArea, QWidget,
     QLineEdit, QCheckBox, QSpinBox, QGraphicsDropShadowEffect,
-    QGridLayout, QApplication
+    QGridLayout, QApplication, QInputDialog, QMessageBox
 )
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFont, QColor
@@ -143,11 +145,18 @@ class AdvancedLoginDialog(QDialog):
         layout.addLayout(btn_layout)
     
     def _verify_login(self):
-        """Verify login credentials"""
+        """Verify login credentials against the settings database.
+
+        Username comes from the 'admin_username' setting (default
+        'admin'); the password check goes through db.verify_password
+        (sha256 for the SQLite database; the dev NullDatabase reads
+        ELEVATOR_DEV_ADMIN_PASSWORD from the environment).
+        """
         username = self.username_input.text()
         password = self.password_input.text()
-        
-        if username == "sitaram" and password == "12345":
+
+        expected_user = self.db.get_setting('admin_username') or 'admin'
+        if username == expected_user and self.db.verify_password(password):
             self.accept()
         else:
             self.error_lbl.setText("Invalid username or password")
@@ -499,7 +508,34 @@ class AdvancedSettingsDialog(QDialog):
         reset_btn.clicked.connect(self._reset_emergency)
         cl.addWidget(reset_btn)
 
+        pw_btn = self._make_action_btn(
+            "🔑", "Change Admin Password",
+            "Set a new administrator password for these settings")
+        pw_btn.clicked.connect(self._change_admin_password)
+        cl.addWidget(pw_btn)
+
         return card
+
+    def _change_admin_password(self):
+        """Store the sha256 of a new admin password in the settings DB."""
+        new_pw, ok = QInputDialog.getText(
+            self, "Change Admin Password", "New password:",
+            QLineEdit.Password)
+        if not ok or not new_pw:
+            return
+        confirm, ok = QInputDialog.getText(
+            self, "Change Admin Password", "Confirm password:",
+            QLineEdit.Password)
+        if not ok:
+            return
+        if confirm != new_pw:
+            QMessageBox.warning(self, "Change Admin Password",
+                                "Passwords do not match")
+            return
+        self.db.set_setting(
+            'admin_password', hashlib.sha256(new_pw.encode()).hexdigest())
+        QMessageBox.information(self, "Change Admin Password",
+                                "Admin password updated")
 
     def _reset_emergency(self):
         """Clear the sticky EMERGENCY state and drop the BZ/EL bits.
