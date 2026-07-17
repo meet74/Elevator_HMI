@@ -1,5 +1,5 @@
 1. CAN link death was invisible — the HMI would trust stale data forever
-CANProvider.last_rx_age() existed but nothing ever called it. If the bus died mid-ride, getData() just kept returning the last cached register — floor, direction, everything — with zero indication anything was wrong. Fixed: IOManager.last_rx_age() + a watchdog in state_machine.update_from_io() now flips to DISCONNECTED after Config.CAN_LINK_TIMEOUT (2s default) of silence, and resumes automatically once frames start arriving again.
+CANProvider.last_rx_age() existed but nothing ever called it. If the bus died mid-ride, getData() just kept returning the last cached register — floor, direction, everything — with zero indication anything was wrong. Fixed: IOManager.last_rx_age() + a watchdog in state_machine.update_from_io() now flips to DISCONNECTED after Config.CAN_LINK_TIMEOUT (10s default) of silence, and resumes automatically once frames start arriving again.
 
 2. Safety circuit status was computed but never enforced
 safety_ready (MSC1/MSC/GC1/GC/TLC/LT/UT) was read every tick and just... discarded. If the safety circuit dropped, the panel kept accepting calls with no warning. Fixed: now drives a FAULT state that blocks new calls and shows a red "OUT OF SERVICE" banner, while still updating the displayed floor so a rider isn't left staring at a frozen number.
