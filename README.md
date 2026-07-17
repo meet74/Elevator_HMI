@@ -26,6 +26,10 @@ Configure the application using environment variables or `.env` file:
 
 ```bash
 # Database
+# Default is 'null' (in-memory, dev only): ALL settings reset on restart.
+# Production MUST use sqlite - run_can.sh (the production launcher)
+# exports ELEVATOR_DB_TYPE=sqlite and
+# ELEVATOR_DB_PATH=/opt/elevator_hmi/elevator.db for exactly this reason.
 ELEVATOR_DB_TYPE=null          # Options: null, sqlite
 ELEVATOR_DB_PATH=elevator.db   # Path to SQLite database
 
