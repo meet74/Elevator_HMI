@@ -1,6 +1,7 @@
 [Unit]
 Description=Elevator HMI
-After=network.target
+After=network.target can0-setup.service
+Requires=can0-setup.service
 
 [Service]
 Type=simple

@@ -42,4 +42,45 @@ EOF
 fi
 
 
+# =============================================================
+# CAN interface setup (MCP2515 HAT on SPI)
+# =============================================================
+# IMPORTANT: oscillator frequency (8 vs 16 MHz) and interrupt GPIO depend
+# on the specific HAT - verify against the HAT datasheet. Defaults below
+# can be overridden with ELEVATOR_MCP2515_OSC / ELEVATOR_MCP2515_INT.
+MCP2515_OSC="${ELEVATOR_MCP2515_OSC:-16000000}"
+MCP2515_INT="${ELEVATOR_MCP2515_INT:-25}"
+
+BOOT_CONFIG=/boot/firmware/config.txt
+if [ ! -f "$BOOT_CONFIG" ]; then
+    BOOT_CONFIG=/boot/config.txt   # older Raspberry Pi OS
+fi
+
+echo "[INSTALL] Configuring MCP2515 overlay in $BOOT_CONFIG"
+echo "[INSTALL] WARNING: using oscillator=$MCP2515_OSC interrupt=$MCP2515_INT"
+echo "[INSTALL]          - verify these against your CAN HAT's datasheet"
+echo "[INSTALL]          (override: ELEVATOR_MCP2515_OSC / ELEVATOR_MCP2515_INT)"
+
+REBOOT_NEEDED=0
+if ! grep -q "^dtparam=spi=on" "$BOOT_CONFIG"; then
+    echo "dtparam=spi=on" | sudo tee -a "$BOOT_CONFIG" >/dev/null
+    REBOOT_NEEDED=1
+fi
+if ! grep -q "^dtoverlay=mcp2515-can0" "$BOOT_CONFIG"; then
+    echo "dtoverlay=mcp2515-can0,oscillator=${MCP2515_OSC},interrupt=${MCP2515_INT}" \
+        | sudo tee -a "$BOOT_CONFIG" >/dev/null
+    REBOOT_NEEDED=1
+fi
+
+# can0 must be up on boot BEFORE the app: oneshot unit ordered ahead of
+# elevator-ui.service (which now Requires= it).
+sudo cp systemd/can0-setup.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable can0-setup.service
+
+if [ "$REBOOT_NEEDED" = "1" ]; then
+    echo "[INSTALL] NOTE: reboot required for the MCP2515 dtoverlay change"
+    echo "[INSTALL]       to take effect before can0 can come up."
+fi
+
 echo "[INSTALL] Complete"
