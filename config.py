@@ -39,6 +39,14 @@ class Config:
     # the hardware team before relying on this default.
     MOTION_TIMEOUT = float(os.getenv('ELEVATOR_MOTION_TIMEOUT', '20.0'))
 
+    # Door-position feedback bit. The IO list has NO door-position signal:
+    # DOB is a passenger *button*, not door state, so by default DOOR_OPEN
+    # is inferred from DOB being held. Once firmware allocates a spare bit
+    # for real door position, set ELEVATOR_DOOR_POS_BIT to that bit index
+    # to switch the DOOR_OPEN/IDLE resolution to it. Unset = DOB behavior.
+    DOOR_POS_BIT = (int(os.getenv('ELEVATOR_DOOR_POS_BIT'))
+                    if os.getenv('ELEVATOR_DOOR_POS_BIT') else None)
+
     # UI configuration
     DEFAULT_THEME = os.getenv('ELEVATOR_THEME', 'roy')
     FULLSCREEN = os.getenv('ELEVATOR_FULLSCREEN', 'true').lower() == 'true'

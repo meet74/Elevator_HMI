@@ -59,6 +59,16 @@ class ElevatorStateMachine:
         logger.info(f"Current Floor: {self.floor}")
         logger.info(f"State: {self.state.value}")
 
+        if Config.DOOR_POS_BIT is None:
+            logger.warning(
+                "WARNING: no door-position feedback bit - door state is "
+                "inferred from DOB (button), pending firmware door-position bit")
+        else:
+            logger.warning(
+                "Door-position feedback enabled on IO bit %d "
+                "(ELEVATOR_DOOR_POS_BIT) - position pending firmware confirmation",
+                Config.DOOR_POS_BIT)
+
     @property
     def state(self) -> ElevatorState:
         with self._lock:
@@ -364,7 +374,16 @@ class ElevatorStateMachine:
             # since that's a transient condition a 200ms poll can miss
             # (e.g. a very short hop, or the UI thread getting delayed).
             # Any other still-pending floors are untouched.
-            door_open = io_manager.is_door_open_pressed(snapshot)
+            # Door state resolution. The register has no door-position bit,
+            # so with ELEVATOR_DOOR_POS_BIT unset, DOOR_OPEN really means
+            # "door-open button (DOB) currently held" - an honest but weak
+            # proxy, pending a firmware-confirmed door-position bit on a
+            # spare. Once that bit is configured it takes over and DOB no
+            # longer influences the displayed door state.
+            if Config.DOOR_POS_BIT is not None:
+                door_open = bool(snapshot & (1 << Config.DOOR_POS_BIT))
+            else:
+                door_open = io_manager.is_door_open_pressed(snapshot)
             with self._lock:
                 self._moving_since = None
                 new_state = ElevatorState.DOOR_OPEN if door_open else ElevatorState.IDLE
