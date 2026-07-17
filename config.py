@@ -27,6 +27,11 @@ class Config:
     # trusting its cached IO data and reports DISCONNECTED instead.
     CAN_LINK_TIMEOUT = float(os.getenv('ELEVATOR_CAN_LINK_TIMEOUT', '10.0'))
 
+    # "Floor N Ready" with UL/DL still asserted for longer than this many
+    # seconds is a leveling fault (IO list: "Floor 1..4 Ready + UL==1 or
+    # DL==1 more than 15 sec -> Leveling fault").
+    LEVELING_FAULT_TIMEOUT = float(os.getenv('ELEVATOR_LEVELING_FAULT_TIMEOUT', '15.0'))
+
     # UI configuration
     DEFAULT_THEME = os.getenv('ELEVATOR_THEME', 'roy')
     FULLSCREEN = os.getenv('ELEVATOR_FULLSCREEN', 'true').lower() == 'true'

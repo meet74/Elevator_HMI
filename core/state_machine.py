@@ -1,5 +1,6 @@
 from enum import Enum
 import threading
+import time
 from typing import Optional
 from config import Config
 from core.logging_config import get_logger
@@ -44,6 +45,9 @@ class ElevatorStateMachine:
         self._pending_calls: set[int] = set()  # All active car calls (multi-floor queue)
         self._last_heartbeat: Optional[float] = None
         self._safety_ready: bool = False  # Safety circuit status from IO
+        # When the current leveling condition (floor ready + UL/DL held)
+        # was first observed; None while the condition is absent.
+        self._leveling_since: Optional[float] = None
 
         logger.info("State Machine initialized")
         logger.info(f"Current Floor: {self.floor}")
@@ -257,6 +261,15 @@ class ElevatorStateMachine:
 
         # --- Safety circuit ---------------------------------------------
         safety_ready = io_manager.is_ready(snapshot)
+
+        # Leveling condition (IO list: "Floor 1..4 Ready + UL==1 or DL==1
+        # more than 15 sec -> Leveling fault"): the car is confirmed ready
+        # at a floor while a direction sensor is still asserted, i.e. it is
+        # still creeping into the landing.
+        direction = io_manager.get_direction(snapshot)
+        leveling_floor = io_manager.get_floor_ready(snapshot)
+        leveling = leveling_floor is not None and direction is not None
+
         with self._lock:
             self._safety_ready = safety_ready
 
@@ -276,14 +289,39 @@ class ElevatorStateMachine:
                 self._state = ElevatorState.FAULT
                 return
 
-            # Coming back from a dead link or a safety fault - resume
-            # normal operation instead of staying stuck in FAULT/DISCONNECTED.
+            if leveling:
+                now = time.time()
+                if self._leveling_since is None:
+                    self._leveling_since = now
+                if self._state == ElevatorState.FAULT:
+                    # A fault must not auto-recover while UL/DL is still
+                    # held at a floor - the recovery below is gated on the
+                    # leveling condition being absent.
+                    return
+                held = now - self._leveling_since
+                if held > Config.LEVELING_FAULT_TIMEOUT:
+                    logger.error("Leveling fault: UL/DL held %.1fs at floor %d",
+                                 held, leveling_floor)
+                    self._state = ElevatorState.FAULT
+                    return
+                if self._state != ElevatorState.LEVELING:
+                    logger.info(f"IO: floor {leveling_floor} ready with UL/DL held - "
+                                f"State changed to: LEVELING")
+                self._state = ElevatorState.LEVELING
+                return
+
+            self._leveling_since = None
+
+            # Coming back from a dead link or a safety/leveling fault -
+            # resume normal operation instead of staying stuck in
+            # FAULT/DISCONNECTED. Only reachable with the leveling
+            # condition absent (see above), so a leveling fault cannot
+            # clear while UL/DL is still held.
             if self._state in (ElevatorState.DISCONNECTED, ElevatorState.FAULT):
                 logger.info("Link/safety restored - returning to service")
                 self._state = ElevatorState.IDLE
 
         # Update direction/state from IO
-        direction = io_manager.get_direction(snapshot)
         if direction == "UP":
             with self._lock:
                 if self._state != ElevatorState.MOVING_UP:
