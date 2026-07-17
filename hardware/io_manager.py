@@ -4,7 +4,9 @@ IO Manager - High-level API for the elevator IO register
 Provides getData()/setData() API as specified, plus helper methods
 for safety checks, floor detection, and direction reading.
 """
+import time
 from typing import Optional, Dict
+from config import Config
 from core.logging_config import get_logger
 from hardware.io_map import (
     IOBit, SAFETY_BITS, FLOOR_BITS, CAR_CALL_BITS, RD_BITS, format_io_table,
@@ -28,6 +30,10 @@ class IOManager:
         # of once per 200ms tick for as long as the fault persists.
         self._last_bad_floor_data: Optional[int] = None
         self._last_bad_dir_data: Optional[int] = None
+        # When the currently-asserted DO/DC command was set (they are
+        # mutually exclusive); None while neither is asserted. Drives the
+        # tick() pulse backstop.
+        self._door_cmd_since: Optional[float] = None
 
     def getData(self) -> int:
         """
@@ -212,6 +218,9 @@ class IOManager:
 
     def request_car_call(self, floor: int) -> None:
         """Set car call bit for a specific floor (HMI → Controller)"""
+        # TODO(Q3): car-call bits are cleared on arrival confirmation only.
+        # Do NOT add a tick() pulse backstop here unless firmware confirms
+        # the 1C-4C write bits are level-triggered (fix-spec question Q3).
         if floor in CAR_CALL_BITS:
             self.set_bit(CAR_CALL_BITS[floor], True)
             logger.info(f"Car call requested for floor {floor}")
@@ -243,12 +252,14 @@ class IOManager:
         asserted at once.
         """
         self._set_bits({IOBit.DC: False, IOBit.DO: True})
+        self._door_cmd_since = time.time()
         logger.info("Door open requested")
 
     def request_door_close(self) -> None:
         """Command the physical door to close (HMI -> Controller). See
         request_door_open() for why DO/DC are cleared together."""
         self._set_bits({IOBit.DO: False, IOBit.DC: True})
+        self._door_cmd_since = time.time()
         logger.info("Door close requested")
 
     def clear_door_open_command(self) -> None:
@@ -258,6 +269,7 @@ class IOManager:
         if self._write_data & (1 << IOBit.DO):
             logger.info("Door open confirmed by IO - clearing DO command bit")
             self.set_bit(IOBit.DO, False)
+            self._door_cmd_since = None
 
     def clear_door_close_command(self) -> None:
         """Drop the door-close command once the door is confirmed closed.
@@ -265,6 +277,34 @@ class IOManager:
         if self._write_data & (1 << IOBit.DC):
             logger.info("Door close confirmed by IO - clearing DC command bit")
             self.set_bit(IOBit.DC, False)
+            self._door_cmd_since = None
+
+    def tick(self) -> None:
+        """Periodic IO housekeeping - called once per state-machine update
+        cycle.
+
+        DO/DC pulse backstop: the confirmation-based clears
+        (clear_door_*_command) stay the primary path, but if confirmation
+        never arrives the command must not sit asserted in every TX frame
+        forever - a level-triggered controller would keep re-driving the
+        door. After Config.DOOR_CMD_PULSE seconds any still-asserted DO/DC
+        is dropped in one combined write. Writes nothing when there is
+        nothing to clear.
+        """
+        if self._door_cmd_since is None:
+            return
+        if time.time() - self._door_cmd_since <= Config.DOOR_CMD_PULSE:
+            return
+        updates = {
+            bit: False
+            for bit in (IOBit.DO, IOBit.DC)
+            if self._write_data & (1 << bit)
+        }
+        self._door_cmd_since = None
+        if updates:
+            logger.info("Door command pulse elapsed - clearing %s",
+                        ', '.join(b.name for b in updates))
+            self._set_bits(updates)
 
     def last_rx_age(self) -> float:
         """

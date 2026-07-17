@@ -47,6 +47,12 @@ class Config:
     DOOR_POS_BIT = (int(os.getenv('ELEVATOR_DOOR_POS_BIT'))
                     if os.getenv('ELEVATOR_DOOR_POS_BIT') else None)
 
+    # Seconds a DO/DC door command stays asserted on the bus before
+    # IOManager.tick() clears it as a backstop (pulse semantics). The
+    # confirmation-based clears remain the primary path; this stops a
+    # command from latching forever when no confirmation ever arrives.
+    DOOR_CMD_PULSE = float(os.getenv('ELEVATOR_DOOR_CMD_PULSE', '1.0'))
+
     # UI configuration
     DEFAULT_THEME = os.getenv('ELEVATOR_THEME', 'roy')
     FULLSCREEN = os.getenv('ELEVATOR_FULLSCREEN', 'true').lower() == 'true'

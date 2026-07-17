@@ -253,6 +253,13 @@ class ElevatorStateMachine:
                 self._state = ElevatorState.DISCONNECTED
 
     def _update_from_io_unsafe(self, io_manager) -> None:
+        # IO-manager housekeeping (door-command pulse backstop, TX
+        # heartbeat) - must run every cycle, even while disconnected, so
+        # latched command bits still time out. Guarded for callers/tests
+        # using a minimal IO stub.
+        if hasattr(io_manager, 'tick'):
+            io_manager.tick()
+
         # --- Connection watchdog --------------------------------------
         # A dead CAN link means getData() just keeps returning the last
         # cached register forever. Detect staleness before trusting any
