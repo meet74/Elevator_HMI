@@ -367,7 +367,14 @@ class ElevatorStateMachine:
                     logger.info(f"IO: floor {leveling_floor} ready with UL/DL held - "
                                 f"State changed to: LEVELING")
                 self._state = ElevatorState.LEVELING
-                self._moving_since = None
+                # Keep the motion clock running through LEVELING: if every
+                # signal vanishes from here (no floor, no direction), the
+                # stall branch below must still be able to time out -
+                # otherwise the display sticks on LEVELING forever, the
+                # same stuck-label bug the motion timeout fixed for
+                # MOVING_UP/MOVING_DOWN.
+                if self._moving_since is None:
+                    self._moving_since = now
                 return
 
             self._leveling_since = None
@@ -447,7 +454,7 @@ class ElevatorStateMachine:
             # a moving state MOTION_TIMEOUT seconds ago and still shows
             # neither an arrival nor a direction signal is stalled.
             with self._lock:
-                if (self._state in _MOVING
+                if (self._state in (*_MOVING, ElevatorState.LEVELING)
                         and self._moving_since is not None
                         and time.time() - self._moving_since > Config.MOTION_TIMEOUT):
                     logger.error("Motion timeout: no arrival and no direction signal")
