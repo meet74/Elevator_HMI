@@ -1,5 +1,5 @@
 """
-IO Manager - High-level API for 32-bit IO register
+IO Manager - High-level API for the elevator IO register
 
 Provides getData()/setData() API as specified, plus helper methods
 for safety checks, floor detection, and direction reading.
@@ -9,6 +9,10 @@ from core.logging_config import get_logger
 from hardware.io_map import IOBit, SAFETY_BITS, FLOOR_BITS, CAR_CALL_BITS, RD_BITS
 
 logger = get_logger('io_manager')
+
+# The register uses bits 0-35 (see hardware/io_map.py); it travels over CAN
+# as the low 5 bytes (40 bits) of an 8-byte frame, so that's the mask width.
+_REGISTER_MASK = 0xFFFFFFFFFF
 
 
 class IOManager:
@@ -20,17 +24,17 @@ class IOManager:
 
     def getData(self) -> int:
         """
-        Returns a 32-bit unsigned integer representing the state of 32 IOs
-        from the field.
+        Returns an unsigned integer representing the state of all IOs
+        from the field (bits 0-35 are defined - see hardware/io_map.py).
         """
         return self.provider.read()
 
     def setData(self, x: int) -> None:
         """
-        Passes a 32-bit integer X to the lower level to set the state of
-        32 IO inputs from HMI.
+        Passes an integer X to the lower level to set the state of the
+        IO outputs from HMI.
         """
-        self._write_data = x & 0xFFFFFFFF
+        self._write_data = x & _REGISTER_MASK
         self.provider.write(self._write_data)
 
     # --- Bit-level helpers ---
@@ -47,13 +51,24 @@ class IOManager:
             self._write_data &= ~(1 << bit)
         self.setData(self._write_data)
 
+    def _set_bits(self, updates: Dict[IOBit, bool]) -> None:
+        """Set multiple write bits in a single CAN write instead of one
+        frame per bit - used when two bits must change together (e.g. a
+        mutually-exclusive door open/close command)."""
+        data = self._write_data
+        for bit, value in updates.items():
+            if value:
+                data |= (1 << bit)
+            else:
+                data &= ~(1 << bit)
+        self.setData(data)
+
     # --- Business logic ---
 
     def is_ready(self) -> bool:
         """
         Check if elevator is READY.
-        READY when IO 1(MSC1), 2(MSC), 3(GC1), 4(GC), 23(TLC), 24(LT), 25(UT)
-        are all "1".
+        READY when MSC1, MSC, GC1, GC, TLC, LT, UT are all "1".
         """
         data = self.getData()
         return all(data & (1 << bit) for bit in SAFETY_BITS)
@@ -61,7 +76,7 @@ class IOManager:
     def get_floor(self) -> Optional[int]:
         """
         Detect current floor from IO register.
-        DZ(5) must be "1", then check P1-P4:
+        DZ must be "1", then check P1-P4:
           DZ=1 && P1=1 → Floor 1
           DZ=1 && P2=1 → Floor 2
           DZ=1 && P3=1 → Floor 3
@@ -77,11 +92,21 @@ class IOManager:
                 return floor
         return None
 
+    def get_floor_ready(self) -> Optional[int]:
+        """
+        "Floor N Ready": safety circuit READY (see is_ready) AND the car is
+        confirmed in the door zone at floor N (DZ + Pn). Returns the floor
+        number, or None if not ready or not settled in a door zone.
+        """
+        if not self.is_ready():
+            return None
+        return self.get_floor()
+
     def get_direction(self) -> Optional[str]:
         """
         Detect movement direction from IO register.
-        UL(6) = "1" → Going Up
-        DL(7) = "1" → Going Down
+        UL = "1" → Going Up
+        DL = "1" → Going Down
         Returns None if stationary.
         """
         data = self.getData()
@@ -89,6 +114,45 @@ class IOManager:
             return "UP"
         if data & (1 << IOBit.DL):
             return "DOWN"
+        return None
+
+    def get_gate_status(self) -> Optional[str]:
+        """
+        Diagnose which part of the safety circuit is open while the car is
+        settled at a floor (TLC, LT, UT, DZ all "1" and one of P1-P4 "1"):
+
+          MSC1=1, MSC=1, GC1=1, GC=0  -> 'FRONT_GATE_OPEN'
+          MSC1=1, MSC=1, GC1=0, GC=1  -> 'REAR_GATE_OPEN'
+          MSC1=0, MSC=0, GC1=1, GC=1  -> 'MSC_OPEN'
+
+        Returns None outside of these specific patterns (e.g. fully READY,
+        not at a floor, or multiple circuits open at once) - this is a
+        diagnostic readout, not part of the core elevator state.
+        """
+        data = self.getData()
+
+        def bit_set(b: IOBit) -> bool:
+            return bool(data & (1 << b))
+
+        base_ok = (
+            bit_set(IOBit.TLC) and bit_set(IOBit.LT) and bit_set(IOBit.UT)
+            and bit_set(IOBit.DZ)
+        )
+        at_floor = any(bit_set(b) for b in FLOOR_BITS.values())
+        if not (base_ok and at_floor):
+            return None
+
+        msc1, msc, gc1, gc = (
+            bit_set(IOBit.MSC1), bit_set(IOBit.MSC),
+            bit_set(IOBit.GC1), bit_set(IOBit.GC),
+        )
+
+        if msc1 and msc and gc1 and not gc:
+            return 'FRONT_GATE_OPEN'
+        if msc1 and msc and not gc1 and gc:
+            return 'REAR_GATE_OPEN'
+        if not msc1 and not msc and gc1 and gc:
+            return 'MSC_OPEN'
         return None
 
     def get_all_rd_status(self) -> Dict[IOBit, bool]:
@@ -122,6 +186,37 @@ class IOManager:
         """Check if door open button is pressed"""
         return self.get_bit(IOBit.DOB)
 
+    def request_door_open(self) -> None:
+        """Command the physical door to open (HMI -> Controller).
+
+        DO/DC are mutually exclusive - requesting open clears any pending
+        close command in the same write, so the controller never sees both
+        asserted at once.
+        """
+        self._set_bits({IOBit.DC: False, IOBit.DO: True})
+        logger.info("Door open requested")
+
+    def request_door_close(self) -> None:
+        """Command the physical door to close (HMI -> Controller). See
+        request_door_open() for why DO/DC are cleared together."""
+        self._set_bits({IOBit.DO: False, IOBit.DC: True})
+        logger.info("Door close requested")
+
+    def clear_door_open_command(self) -> None:
+        """Drop the door-open command once the door is confirmed open, so
+        it doesn't stay latched indefinitely. No-op (no CAN write) if it's
+        already clear."""
+        if self._write_data & (1 << IOBit.DO):
+            logger.info("Door open confirmed by IO - clearing DO command bit")
+            self.set_bit(IOBit.DO, False)
+
+    def clear_door_close_command(self) -> None:
+        """Drop the door-close command once the door is confirmed closed.
+        No-op (no CAN write) if it's already clear."""
+        if self._write_data & (1 << IOBit.DC):
+            logger.info("Door close confirmed by IO - clearing DC command bit")
+            self.set_bit(IOBit.DC, False)
+
     def last_rx_age(self) -> float:
         """
         Seconds since the last frame was received from the controller.
@@ -138,6 +233,6 @@ class IOManager:
             return float('inf')
 
     def get_raw_binary(self) -> str:
-        """Get raw 32-bit binary string for debugging"""
+        """Get raw binary string of the register for debugging"""
         data = self.getData()
-        return f"0b{data:032b}"
+        return f"0b{data:036b}"

@@ -2,7 +2,12 @@
 CAN Provider - SocketCAN backend for Raspberry Pi (MCP2515 HAT)
 
 Replaces DummyProvider when running on real hardware.
-The 32-bit IO register is packed into 4 bytes of a CAN frame.
+The IO register (bits 0-35, see hardware/io_map.py) is packed into the
+low 5 bytes of an 8-byte CAN frame, big-endian: byte[3] holds bits 32-39
+(top nibble unused), ... byte[7] holds bits 0-7 (LSB, contains MSC1).
+Bytes 0-2 are always 0x00. Reading/writing the whole frame as one
+big-endian 64-bit integer handles this in one step, since the unused
+leading bytes just contribute zero.
 
 CAN IDs (configurable via env vars):
   RX_ID (0x100): frames FROM the elevator controller → Pi reads status
@@ -12,9 +17,12 @@ import struct
 import threading
 import time
 from core.logging_config import get_logger
-from hardware.io_map import IO_INFO
+from hardware.io_map import IO_INFO, format_io_table
 
 logger = get_logger('can_provider')
+
+# Register uses bits 0-35, carried in the low 5 bytes (40 bits) of the frame.
+_REGISTER_MASK = 0xFFFFFFFFFF
 
 
 class CANProvider:
@@ -33,7 +41,11 @@ class CANProvider:
         self._rx_data: int = 0
         self._lock = threading.Lock()
         self._running = True
-        self._last_rx = 0.0
+        # Seeded with the open time (not 0.0) so last_rx_age() ramps up from
+        # here rather than reporting inf until the first frame ever arrives -
+        # that gave CAN_LINK_TIMEOUT no chance to act as a startup grace
+        # period, since inf > any finite timeout is true on the very first check.
+        self._last_rx = time.time()
 
         self._bus = self._can.interface.Bus(
             channel=channel,
@@ -58,12 +70,12 @@ class CANProvider:
                 logger.debug("CAN RX  id=0x%03X  dlc=%d  data=[%s]",
                              msg.arbitration_id, msg.dlc, hex_bytes)
 
-                if msg.arbitration_id != self._rx_id or len(msg.data) < 4:
+                if msg.arbitration_id != self._rx_id or len(msg.data) < 8:
                     logger.info("CAN RX  UNKNOWN id=0x%03X  data=[%s]",
                                 msg.arbitration_id, hex_bytes)
                     continue
 
-                value = struct.unpack_from('>I', msg.data)[0]
+                value = struct.unpack_from('>Q', msg.data)[0] & _REGISTER_MASK
                 with self._lock:
                     self._rx_data = value
                     self._last_rx = time.time()
@@ -71,8 +83,13 @@ class CANProvider:
                 if value != _prev_value:
                     _prev_value = value
                     active = [info[0] for bit, info in IO_INFO.items() if value & (1 << bit)]
-                    logger.info("CAN RX  0x%03X  raw=0x%08X  bits=[%s]",
+                    logger.info("CAN RX  0x%03X  raw=0x%010X  bits=[%s]",
                                 self._rx_id, value, ', '.join(active))
+                    # Full bit-by-bit decode table - shows exactly how each
+                    # named IO was read out of the raw register, not just
+                    # which ones ended up active.
+                    logger.info("CAN RX  0x%03X  decoded:\n%s",
+                                self._rx_id, format_io_table(value))
 
             except Exception as e:
                 if self._running:
@@ -83,7 +100,8 @@ class CANProvider:
             return self._rx_data
 
     def write(self, data: int) -> None:
-        payload = struct.pack('>I', data & 0xFFFFFFFF)
+        masked = data & _REGISTER_MASK
+        payload = struct.pack('>Q', masked)
         msg = self._can.Message(
             arbitration_id=self._tx_id,
             data=payload,
@@ -93,16 +111,15 @@ class CANProvider:
             self._bus.send(msg)
             hex_bytes = ' '.join(f'{b:02X}' for b in payload)
             active = [info[0] for bit, info in IO_INFO.items() if data & (1 << bit)]
-            logger.info("CAN TX  0x%03X  raw=0x%08X  bits=[%s]",
-                        self._tx_id, data & 0xFFFFFFFF, ', '.join(active))
+            logger.info("CAN TX  0x%03X  raw=0x%010X  bits=[%s]",
+                        self._tx_id, masked, ', '.join(active))
         except Exception as e:
             logger.error("CAN TX error: %s", e)
 
     def last_rx_age(self) -> float:
-        """Seconds since last frame received from controller. Used by watchdog."""
+        """Seconds since last frame received from controller (or since the
+        bus was opened, if none has arrived yet). Used by watchdog."""
         with self._lock:
-            if self._last_rx == 0.0:
-                return float('inf')
             return time.time() - self._last_rx
 
     def stop(self):

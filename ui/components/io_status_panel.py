@@ -1,5 +1,5 @@
 """
-IO Status Panel - Displays 32 IO signals as green/red indicators
+IO Status Panel - Displays IO signals as green/red indicators
 
 Shows all RD-type IO signals with color-coded status lights.
 Grouped by function: Safety, Position, Direction, Power, Control.
@@ -167,7 +167,7 @@ class IOStatusPanel(QFrame):
 
     def update_io_status(self, io_data: int) -> None:
         """
-        Update all indicators based on 32-bit IO data.
+        Update all indicators based on the current IO data.
         RD signals: 1 = Green, 0 = Red
         """
         # Update READY status

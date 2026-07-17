@@ -65,6 +65,15 @@ class MainScreen(QWidget):
         self._timeout_overlay: Optional[QWidget] = None
         self._inactivity_timer: Optional[QTimer] = None
 
+        # Per-button (enabled, visual-state) cache so _refresh() - which runs
+        # on a 200ms QTimer - only rebuilds a button's QGraphicsDropShadowEffect
+        # and stylesheet when something about it actually changed, instead of
+        # reallocating 4 new GPU-backed shadow effects every single tick
+        # forever. That churn was cheap to miss on a dev desktop but exhausts
+        # compositor/GPU resources on the embedded target after some minutes
+        # of 24/7 runtime.
+        self._button_visual_state: dict[int, tuple] = {}
+
         self._ui()
         self._setup_overlays()
         self.refresh_settings()
@@ -150,8 +159,8 @@ class MainScreen(QWidget):
 
         # Door control buttons
         self.door_controls = DoorControls(
-            open_callback=self.sm.request_door_open,
-            close_callback=self.sm.request_door_close,
+            open_callback=self._trigger_door_open,
+            close_callback=self._trigger_door_close,
             theme=self.theme
         )
         root.addWidget(self.door_controls)
@@ -291,16 +300,21 @@ class MainScreen(QWidget):
             if not btn:
                 continue
 
+            # Determine button state - every floor with a pending call is
+            # highlighted, not just a single "next stop".
+            is_target = floor in pending_calls
+            is_current = (current_floor == floor)
+
+            visual_state = (can_press, is_current, is_target)
+            if self._button_visual_state.get(floor) == visual_state:
+                continue  # nothing changed for this button - skip the rebuild
+            self._button_visual_state[floor] = visual_state
+
             btn.setEnabled(can_press)
             if can_press:
                 btn.setCursor(Qt.PointingHandCursor)
             else:
                 btn.setCursor(Qt.ForbiddenCursor)
-
-            # Determine button state - every floor with a pending call is
-            # highlighted, not just a single "next stop".
-            is_target = floor in pending_calls
-            is_current = (current_floor == floor)
 
             # Apply styling based on state - Backlit indicator for active buttons
             if is_current:
@@ -557,6 +571,43 @@ class MainScreen(QWidget):
                 self.io_manager.request_emergency_light(True)
             except Exception:
                 logger.exception("Failed to signal alarm to IO (buzzer/emergency light)")
+
+    def _trigger_door_open(self) -> None:
+        """Handle the door-open button - update local state, then actually
+        command the hardware (DO bit). Only forwards to IO when the state
+        machine newly accepted the request, so mashing the button while
+        already DOOR_OPENING/DOOR_OPEN doesn't flood the bus, and refuses
+        entirely while moving or between floors (see request_door_open).
+        """
+        try:
+            accepted = self.sm.request_door_open()
+        except Exception:
+            logger.exception("Failed to register door-open request")
+            return
+
+        if not accepted or not self.io_manager:
+            return
+
+        try:
+            self.io_manager.request_door_open()
+        except Exception:
+            logger.exception("Failed to send door-open command to IO")
+
+    def _trigger_door_close(self) -> None:
+        """Handle the door-close button - mirror of _trigger_door_open."""
+        try:
+            accepted = self.sm.request_door_close()
+        except Exception:
+            logger.exception("Failed to register door-close request")
+            return
+
+        if not accepted or not self.io_manager:
+            return
+
+        try:
+            self.io_manager.request_door_close()
+        except Exception:
+            logger.exception("Failed to send door-close command to IO")
 
     def _request_floor(self, floor: int) -> None:
         """Handle floor request - update both state machine and IO manager.

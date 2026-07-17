@@ -158,27 +158,39 @@ class ElevatorStateMachine:
         logger.info(f"Call registered for Floor {floor}. Pending calls: {pending_snapshot}")
         return True
 
-    def request_door_open(self) -> None:
-        """Request door open - DIRECT STATE CHANGE"""
+    def request_door_open(self) -> bool:
+        """Request door open - DIRECT STATE CHANGE.
+
+        Only succeeds from IDLE, which the car can only be in while
+        confirmed stationary at a known floor (see update_from_io) - so
+        this inherently refuses the request while moving or between
+        floors. Returns True only when newly accepted, so the caller
+        knows whether to actually forward a command to the hardware
+        (mashing the button while already DOOR_OPENING must not re-send).
+        """
         logger.debug("UI Request: Open Door")
 
         with self._lock:
             if self._state == ElevatorState.IDLE:
                 self._state = ElevatorState.DOOR_OPENING
                 logger.info("State changed to: DOOR_OPENING")
-            else:
-                logger.warning(f"Cannot open door - State: {self._state.value}")
+                return True
+            logger.warning(f"Cannot open door - State: {self._state.value}")
+            return False
 
-    def request_door_close(self) -> None:
-        """Request door close - DIRECT STATE CHANGE"""
+    def request_door_close(self) -> bool:
+        """Request door close - DIRECT STATE CHANGE. Only succeeds from
+        DOOR_OPEN, which likewise implies stationary at a known floor.
+        Returns True only when newly accepted (see request_door_open)."""
         logger.debug("UI Request: Close Door")
 
         with self._lock:
             if self._state == ElevatorState.DOOR_OPEN:
                 self._state = ElevatorState.DOOR_CLOSING
                 logger.info("State changed to: DOOR_CLOSING")
-            else:
-                logger.warning(f"Cannot close door - State: {self._state.value}")
+                return True
+            logger.warning(f"Cannot close door - State: {self._state.value}")
+            return False
 
     def request_emergency(self) -> None:
         """Emergency stop request - DIRECT STATE CHANGE"""
@@ -196,7 +208,7 @@ class ElevatorStateMachine:
 
     def update_from_io(self, io_manager) -> None:
         """
-        Update state machine from 32-bit IO register data.
+        Update state machine from IO register data.
         Reads floor position, direction, and safety status from IO manager.
 
         This runs on a UI timer tick while someone may be riding the car, so
@@ -268,9 +280,13 @@ class ElevatorStateMachine:
         direction = io_manager.get_direction()
         if direction == "UP":
             with self._lock:
+                if self._state != ElevatorState.MOVING_UP:
+                    logger.info(f"IO: UL=1 - State changed to: MOVING_UP (Floor {self._floor})")
                 self._state = ElevatorState.MOVING_UP
         elif direction == "DOWN":
             with self._lock:
+                if self._state != ElevatorState.MOVING_DOWN:
+                    logger.info(f"IO: DL=1 - State changed to: MOVING_DOWN (Floor {self._floor})")
                 self._state = ElevatorState.MOVING_DOWN
         elif floor is not None:
             # In door zone, not moving. A floor's call is served the moment
@@ -281,10 +297,26 @@ class ElevatorStateMachine:
             # Any other still-pending floors are untouched.
             door_open = io_manager.is_door_open_pressed()
             with self._lock:
-                self._state = ElevatorState.DOOR_OPEN if door_open else ElevatorState.IDLE
+                new_state = ElevatorState.DOOR_OPEN if door_open else ElevatorState.IDLE
+                if self._state != new_state:
+                    logger.info(f"IO: DZ+P{floor}=1 DOB={int(door_open)} - "
+                                f"State changed to: {new_state.value} (Floor {floor})")
+                self._state = new_state
                 served = floor in self._pending_calls
                 if served:
                     self._pending_calls.discard(floor)
 
             if served:
+                logger.info(f"Floor {floor} served - clearing car call")
                 io_manager.clear_car_call(floor)
+
+            # The door command is a request, not a held-down button - once
+            # the physical door state matches what was asked for, drop the
+            # command bit rather than leaving it latched forever. Guarded
+            # for callers/tests using a minimal IO stub without these.
+            if door_open:
+                if hasattr(io_manager, 'clear_door_open_command'):
+                    io_manager.clear_door_open_command()
+            else:
+                if hasattr(io_manager, 'clear_door_close_command'):
+                    io_manager.clear_door_close_command()
