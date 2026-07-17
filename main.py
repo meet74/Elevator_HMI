@@ -78,7 +78,8 @@ class ElevatorApp(QApplication):
 
     def show_settings(self):
         """Show settings dialog"""
-        settings = SettingsScreen(self.db, self.main_window, io_manager=self.io_manager)
+        settings = SettingsScreen(self.db, self.main_window,
+                                  io_manager=self.io_manager, sm=self.sm)
         if settings.exec():
             self.main_window.refresh_settings()
 

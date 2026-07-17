@@ -172,10 +172,11 @@ _GROUP_COLORS = {
 class AdvancedSettingsDialog(QDialog):
     """Advanced settings with live IO status monitoring panel"""
 
-    def __init__(self, db, io_manager=None, parent=None):
+    def __init__(self, db, io_manager=None, parent=None, sm=None):
         super().__init__(parent)
         self.db = db
         self.io_manager = io_manager
+        self.sm = sm  # state machine - needed for the emergency reset
         self._dots: dict = {}        # IOBit -> dot QLabel
         self._ready_lbl = None
         self._raw_lbl = None
@@ -488,7 +489,29 @@ class AdvancedSettingsDialog(QDialog):
         for icon, title, desc, danger in configs:
             cl.addWidget(self._make_action_btn(icon, title, desc, danger))
 
+        # Emergency reset lives here, BEHIND the admin login - a sticky
+        # EMERGENCY can otherwise only be cleared by a power cycle, with
+        # the buzzer/emergency light left latched on the bus.
+        reset_btn = self._make_action_btn(
+            "🚨", "Reset Emergency Alarm",
+            "Clear the emergency state and silence buzzer / emergency light",
+            danger=True)
+        reset_btn.clicked.connect(self._reset_emergency)
+        cl.addWidget(reset_btn)
+
         return card
+
+    def _reset_emergency(self):
+        """Clear the sticky EMERGENCY state and drop the BZ/EL bits.
+
+        After the reset the next update_from_io tick re-derives the true
+        state from live IO - no extra re-sync needed here.
+        """
+        if not self.sm:
+            return
+        if self.sm.reset_emergency() and self.io_manager:
+            self.io_manager.request_buzzer(False)
+            self.io_manager.request_emergency_light(False)
 
     def _make_action_btn(self, icon, title, desc, danger=False):
         btn = QPushButton()
@@ -572,10 +595,11 @@ class AdvancedSettingsDialog(QDialog):
 class SettingsScreen(QDialog):
     """Comprehensive elevator settings screen"""
     
-    def __init__(self, db, parent=None, io_manager=None):
+    def __init__(self, db, parent=None, io_manager=None, sm=None):
         super().__init__(parent)
         self.db = db
         self.io_manager = io_manager
+        self.sm = sm  # threaded through to AdvancedSettingsDialog
         self.theme = self._get_theme_colors()
         self._ui()
     
@@ -1032,7 +1056,8 @@ class SettingsScreen(QDialog):
         """Open advanced settings with login"""
         login_dialog = AdvancedLoginDialog(self.db, self)
         if login_dialog.exec():
-            advanced_dialog = AdvancedSettingsDialog(self.db, self.io_manager, self)
+            advanced_dialog = AdvancedSettingsDialog(
+                self.db, self.io_manager, self, sm=self.sm)
             advanced_dialog.exec()
     
     def _save_settings(self):

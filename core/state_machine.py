@@ -227,6 +227,24 @@ class ElevatorStateMachine:
             self._pending_calls.clear()
             logger.error(f"Emergency activated - State: {self._state.value}")
 
+    def reset_emergency(self) -> bool:
+        """Clear the sticky EMERGENCY alarm - administrator action only
+        (wired behind the settings admin login, never on the main screen).
+
+        Returns True only if the alarm was actually cleared, so the caller
+        knows whether to also drop the buzzer/emergency-light bits. After
+        the reset the next update_from_io tick re-derives the true state
+        (floor, direction, faults) from live IO - that is correct and
+        needs no extra re-sync code here.
+        """
+        with self._lock:
+            if self._state != ElevatorState.EMERGENCY:
+                return False
+            self._state = ElevatorState.IDLE
+            self._pending_calls.clear()
+            logger.error("Emergency reset by administrator")
+            return True
+
     def update_from_controller(self, state: ElevatorState, floor: int) -> None:
         """Update state from controller feedback"""
         with self._lock:
