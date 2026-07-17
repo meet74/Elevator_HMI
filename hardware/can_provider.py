@@ -71,8 +71,10 @@ class CANProvider:
                              msg.arbitration_id, msg.dlc, hex_bytes)
 
                 if msg.arbitration_id != self._rx_id or len(msg.data) < 8:
-                    logger.info("CAN RX  UNKNOWN id=0x%03X  data=[%s]",
-                                msg.arbitration_id, hex_bytes)
+                    # DEBUG, not INFO: on a shared bus every unrelated
+                    # node's traffic lands here and would flood the log.
+                    logger.debug("CAN RX  UNKNOWN id=0x%03X  data=[%s]",
+                                 msg.arbitration_id, hex_bytes)
                     continue
 
                 value = struct.unpack_from('>Q', msg.data)[0] & _REGISTER_MASK
@@ -87,9 +89,12 @@ class CANProvider:
                                 self._rx_id, value, ', '.join(active))
                     # Full bit-by-bit decode table - shows exactly how each
                     # named IO was read out of the raw register, not just
-                    # which ones ended up active.
-                    logger.info("CAN RX  0x%03X  decoded:\n%s",
-                                self._rx_id, format_io_table(value))
+                    # which ones ended up active. DEBUG only: the register
+                    # changes many times per second during travel, and a
+                    # 36-row table per change at INFO floods the console
+                    # and wears the Pi's SD card with file logging on.
+                    logger.debug("CAN RX  0x%03X  decoded:\n%s",
+                                 self._rx_id, format_io_table(value))
 
             except Exception as e:
                 if self._running:
