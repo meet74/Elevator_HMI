@@ -4,7 +4,7 @@ Door status indicator component - Text-only display
 from PySide6.QtWidgets import QWidget, QLabel, QVBoxLayout
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 from ui.i18n import t
 
 
@@ -47,8 +47,12 @@ class DoorIndicator(QWidget):
         """Toggle direction arrow characters in status display."""
         self._arrows_visible = visible
 
-    def update_status(self, state: str) -> None:
-        """Update door status display"""
+    def update_status(self, state: str, detail: Optional[str] = None) -> None:
+        """Update door status display.
+
+        detail: optional fault diagnosis code (e.g. 'FRONT_GATE_OPEN'),
+        appended to the OUT OF SERVICE text while state is FAULT.
+        """
         up_key   = 'moving_up_arrow'   if self._arrows_visible else 'moving_up'
         down_key = 'moving_down_arrow' if self._arrows_visible else 'moving_down'
         status_map = {
@@ -65,6 +69,11 @@ class DoorIndicator(QWidget):
         }
 
         display_text = status_map.get(state, f"● {state}")
+        if state == "FAULT" and detail:
+            # detail codes map to i18n keys by lowercasing
+            # ('FRONT_GATE_OPEN' -> 'front_gate_open'); unknown codes fall
+            # back to the raw code via t()'s key-echo behavior.
+            display_text = f"{display_text} — {t(detail.lower())}"
         self.status_label.setText(display_text)
 
         # Change color based on state

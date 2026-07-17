@@ -283,9 +283,10 @@ class MainScreen(QWidget):
         current_floor = getattr(self.sm, 'floor', 1)
         self.floor_display.update_floor(current_floor)
 
-        # Update door status indicator
+        # Update door status indicator (with gate diagnosis while FAULTed)
         if self.door_indicator:
-            self.door_indicator.update_status(state)
+            self.door_indicator.update_status(
+                state, getattr(self.sm, 'fault_detail', None))
 
         # Floor calls are accepted in almost every state - a real car
         # accepts calls while moving, leveling, or cycling its doors so a

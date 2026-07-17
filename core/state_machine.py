@@ -51,6 +51,9 @@ class ElevatorStateMachine:
         # When the state last entered MOVING_UP/MOVING_DOWN; None while
         # not moving. Used for the stalled-mid-shaft motion timeout.
         self._moving_since: Optional[float] = None
+        # Gate diagnosis while FAULTed on the safety circuit
+        # ('FRONT_GATE_OPEN' / 'REAR_GATE_OPEN' / 'MSC_OPEN' / None).
+        self._fault_detail: Optional[str] = None
 
         logger.info("State Machine initialized")
         logger.info(f"Current Floor: {self.floor}")
@@ -104,6 +107,13 @@ class ElevatorStateMachine:
     def last_heartbeat(self, value: Optional[float]) -> None:
         with self._lock:
             self._last_heartbeat = value
+
+    @property
+    def fault_detail(self) -> Optional[str]:
+        """Which part of the safety circuit is open while FAULTed
+        ('FRONT_GATE_OPEN' / 'REAR_GATE_OPEN' / 'MSC_OPEN'), or None."""
+        with self._lock:
+            return self._fault_detail
 
     @property
     def safety_ready(self) -> bool:
@@ -290,6 +300,10 @@ class ElevatorStateMachine:
                 if self._state != ElevatorState.FAULT:
                     logger.error("Safety circuit not ready - blocking calls (FAULT)")
                 self._state = ElevatorState.FAULT
+                # Diagnose which circuit is open so the UI can show more
+                # than a bare OUT OF SERVICE. Refreshed every tick while
+                # the fault holds (may be None outside the known patterns).
+                self._fault_detail = io_manager.get_gate_status(snapshot)
                 return
 
             if leveling:
@@ -306,6 +320,7 @@ class ElevatorStateMachine:
                     logger.error("Leveling fault: UL/DL held %.1fs at floor %d",
                                  held, leveling_floor)
                     self._state = ElevatorState.FAULT
+                    self._fault_detail = None  # not a gate fault
                     return
                 if self._state != ElevatorState.LEVELING:
                     logger.info(f"IO: floor {leveling_floor} ready with UL/DL held - "
@@ -324,6 +339,7 @@ class ElevatorStateMachine:
             if self._state in (ElevatorState.DISCONNECTED, ElevatorState.FAULT):
                 logger.info("Link/safety restored - returning to service")
                 self._state = ElevatorState.IDLE
+                self._fault_detail = None
 
         # Update direction/state from IO
         _MOVING = (ElevatorState.MOVING_UP, ElevatorState.MOVING_DOWN)
