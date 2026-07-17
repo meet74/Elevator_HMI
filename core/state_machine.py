@@ -48,6 +48,9 @@ class ElevatorStateMachine:
         # When the current leveling condition (floor ready + UL/DL held)
         # was first observed; None while the condition is absent.
         self._leveling_since: Optional[float] = None
+        # When the state last entered MOVING_UP/MOVING_DOWN; None while
+        # not moving. Used for the stalled-mid-shaft motion timeout.
+        self._moving_since: Optional[float] = None
 
         logger.info("State Machine initialized")
         logger.info(f"Current Floor: {self.floor}")
@@ -308,6 +311,7 @@ class ElevatorStateMachine:
                     logger.info(f"IO: floor {leveling_floor} ready with UL/DL held - "
                                 f"State changed to: LEVELING")
                 self._state = ElevatorState.LEVELING
+                self._moving_since = None
                 return
 
             self._leveling_since = None
@@ -322,15 +326,20 @@ class ElevatorStateMachine:
                 self._state = ElevatorState.IDLE
 
         # Update direction/state from IO
+        _MOVING = (ElevatorState.MOVING_UP, ElevatorState.MOVING_DOWN)
         if direction == "UP":
             with self._lock:
                 if self._state != ElevatorState.MOVING_UP:
                     logger.info(f"IO: UL=1 - State changed to: MOVING_UP (Floor {self._floor})")
+                if self._state not in _MOVING:
+                    self._moving_since = time.time()
                 self._state = ElevatorState.MOVING_UP
         elif direction == "DOWN":
             with self._lock:
                 if self._state != ElevatorState.MOVING_DOWN:
                     logger.info(f"IO: DL=1 - State changed to: MOVING_DOWN (Floor {self._floor})")
+                if self._state not in _MOVING:
+                    self._moving_since = time.time()
                 self._state = ElevatorState.MOVING_DOWN
         elif floor is not None:
             # In door zone, not moving. A floor's call is served the moment
@@ -341,6 +350,7 @@ class ElevatorStateMachine:
             # Any other still-pending floors are untouched.
             door_open = io_manager.is_door_open_pressed(snapshot)
             with self._lock:
+                self._moving_since = None
                 new_state = ElevatorState.DOOR_OPEN if door_open else ElevatorState.IDLE
                 if self._state != new_state:
                     logger.info(f"IO: DZ+P{floor}=1 DOB={int(door_open)} - "
@@ -364,3 +374,16 @@ class ElevatorStateMachine:
             else:
                 if hasattr(io_manager, 'clear_door_close_command'):
                     io_manager.clear_door_close_command()
+        else:
+            # No direction bit and no floor: mid-shaft with nothing to go
+            # on. Direction bits dropping for a tick or two is normal
+            # sensor noise, NOT an instant fault - but a car that entered
+            # a moving state MOTION_TIMEOUT seconds ago and still shows
+            # neither an arrival nor a direction signal is stalled.
+            with self._lock:
+                if (self._state in _MOVING
+                        and self._moving_since is not None
+                        and time.time() - self._moving_since > Config.MOTION_TIMEOUT):
+                    logger.error("Motion timeout: no arrival and no direction signal")
+                    self._state = ElevatorState.FAULT
+                    self._moving_since = None

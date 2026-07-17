@@ -32,6 +32,13 @@ class Config:
     # DL==1 more than 15 sec -> Leveling fault").
     LEVELING_FAULT_TIMEOUT = float(os.getenv('ELEVATOR_LEVELING_FAULT_TIMEOUT', '15.0'))
 
+    # A car that entered MOVING_UP/MOVING_DOWN this many seconds ago and
+    # currently shows neither a direction bit nor a floor is considered
+    # stalled mid-shaft (FAULT). Must exceed the longest single-run travel
+    # time; 20s is a PLACEHOLDER - confirm the max 4-floor travel time with
+    # the hardware team before relying on this default.
+    MOTION_TIMEOUT = float(os.getenv('ELEVATOR_MOTION_TIMEOUT', '20.0'))
+
     # UI configuration
     DEFAULT_THEME = os.getenv('ELEVATOR_THEME', 'roy')
     FULLSCREEN = os.getenv('ELEVATOR_FULLSCREEN', 'true').lower() == 'true'
