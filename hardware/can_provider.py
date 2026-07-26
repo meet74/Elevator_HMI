@@ -56,6 +56,12 @@ class CANProvider:
         self._rx_data: int = 0
         self._lock = threading.Lock()
         self._running = True
+        # TX health (fix-spec W5): consecutive write() failures (after
+        # the one retry each) since the last success. tx_healthy() trips
+        # at 3, so a single glitch never disconnects the HMI. _last_tx_ok
+        # tracks only the most recent write, for tooling/logging.
+        self._tx_fail_count = 0
+        self._last_tx_ok = True
         # Seeded with the open time (not 0.0) so last_rx_age() ramps up from
         # here rather than reporting inf until the first frame ever arrives -
         # that gave CAN_LINK_TIMEOUT no chance to act as a startup grace
@@ -120,6 +126,13 @@ class CANProvider:
             return self._rx_data
 
     def write(self, data: int) -> None:
+        """Send the write register as one CAN frame. A failed send is
+        retried once after a short delay (fix-spec W5) - a passenger's
+        button press must not evaporate on a single bus glitch. If the
+        retry also fails, the frame is dropped and _tx_fail_count is
+        bumped so tx_healthy() can tell the state machine to stop
+        trusting the link, instead of the UI silently showing the call
+        as accepted while the controller never heard it."""
         masked = data & _REGISTER_MASK
         payload = struct.pack(self._byte_fmt, masked)
         msg = self._can.Message(
@@ -129,12 +142,30 @@ class CANProvider:
         )
         try:
             self._bus.send(msg)
-            hex_bytes = ' '.join(f'{b:02X}' for b in payload)
-            active = [info[0] for bit, info in IO_INFO.items() if data & (1 << bit)]
-            logger.info("CAN TX  0x%03X  raw=0x%010X  bits=[%s]",
-                        self._tx_id, masked, ', '.join(active))
         except Exception as e:
-            logger.error("CAN TX error: %s", e)
+            logger.error("CAN TX error (retrying once): %s", e)
+            time.sleep(0.05)
+            try:
+                self._bus.send(msg)
+            except Exception as e2:
+                self._tx_fail_count += 1
+                self._last_tx_ok = False
+                logger.error("CAN TX failed after retry (fail count=%d): %s",
+                            self._tx_fail_count, e2)
+                return
+
+        self._tx_fail_count = 0
+        self._last_tx_ok = True
+        hex_bytes = ' '.join(f'{b:02X}' for b in payload)
+        active = [info[0] for bit, info in IO_INFO.items() if data & (1 << bit)]
+        logger.info("CAN TX  0x%03X  raw=0x%010X  bits=[%s]",
+                    self._tx_id, masked, ', '.join(active))
+
+    def tx_healthy(self) -> bool:
+        """False once 3 consecutive writes have failed (each after its
+        own retry) - fix-spec W5. Used by the state machine to treat
+        persistent TX failure exactly like a dead link."""
+        return self._tx_fail_count < 3
 
     def last_rx_age(self) -> float:
         """Seconds since last frame received from controller (or since the

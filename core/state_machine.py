@@ -313,10 +313,19 @@ class ElevatorStateMachine:
         # of it, so we never show a confident-looking floor/state while
         # actually blind to what the car is doing.
         link_age = io_manager.last_rx_age() if hasattr(io_manager, 'last_rx_age') else 0.0
-        if link_age > Config.CAN_LINK_TIMEOUT:
+        # Persistent TX failure (fix-spec W5) is treated exactly like a
+        # dead RX link - reuses this same DISCONNECTED branch, so the UI
+        # already renders it and blocks new calls. Recovery (tx_healthy()
+        # true again) flows through the ordinary link-recovery path below,
+        # which means it also triggers W4's retransmit once the link is
+        # considered restored.
+        tx_ok = io_manager.tx_healthy() if hasattr(io_manager, 'tx_healthy') else True
+        if link_age > Config.CAN_LINK_TIMEOUT or not tx_ok:
             with self._lock:
                 if self._state != ElevatorState.DISCONNECTED:
-                    if link_age == float('inf'):
+                    if not tx_ok:
+                        logger.error("Persistent CAN TX failure - treating link as down")
+                    elif link_age == float('inf'):
                         logger.error("Lost link to elevator controller - no frame ever received")
                     else:
                         logger.error(f"Lost link to elevator controller - no data for {link_age:.1f}s")

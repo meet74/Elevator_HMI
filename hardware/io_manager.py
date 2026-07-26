@@ -443,6 +443,15 @@ class IOManager:
             logger.debug("TX heartbeat - retransmitting write register")
             self.setData(self._write_data)
 
+    def tx_healthy(self) -> bool:
+        """Whether the provider's recent write() attempts have been
+        succeeding (fix-spec W5). True if the provider doesn't track
+        this at all (e.g. FakeProvider in tests) - no signal to distrust."""
+        fn = getattr(self.provider, 'tx_healthy', None)
+        if fn is None:
+            return True
+        return fn()
+
     def last_rx_age(self) -> float:
         """
         Seconds since the last frame was received from the controller.
