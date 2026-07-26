@@ -570,6 +570,12 @@ class MainScreen(QWidget):
             try:
                 self.io_manager.request_buzzer(True)
                 self.io_manager.request_emergency_light(True)
+                # Belt and braces alongside the state machine's own
+                # emergency clear (fix-spec W2) - clear here too, at the
+                # earliest point that has the io_manager in hand, so a
+                # latched car call never rides out even a single extra
+                # tick before the bus reflects the stop.
+                self.io_manager.clear_all_car_calls()
             except Exception:
                 logger.exception("Failed to signal alarm to IO (buzzer/emergency light)")
 

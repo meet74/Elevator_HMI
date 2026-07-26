@@ -54,6 +54,11 @@ class ElevatorStateMachine:
         # Gate diagnosis while FAULTed on the safety circuit
         # ('FRONT_GATE_OPEN' / 'REAR_GATE_OPEN' / 'MSC_OPEN' / None).
         self._fault_detail: Optional[str] = None
+        # False from the moment an emergency is requested until
+        # update_from_io has cleared the car-call bits on the bus for it
+        # (fix-spec W2) - True the rest of the time, so the one-shot clear
+        # fires exactly once per emergency, not every tick.
+        self._emergency_calls_cleared: bool = True
 
         logger.info("State Machine initialized")
         logger.info(f"Current Floor: {self.floor}")
@@ -231,6 +236,7 @@ class ElevatorStateMachine:
         with self._lock:
             self._state = ElevatorState.EMERGENCY
             self._pending_calls.clear()
+            self._emergency_calls_cleared = False
             logger.error(f"Emergency activated - State: {self._state.value}")
 
     def reset_emergency(self) -> bool:
@@ -283,6 +289,23 @@ class ElevatorStateMachine:
         # using a minimal IO stub.
         if hasattr(io_manager, 'tick'):
             io_manager.tick()
+
+        # Emergency car-call clear (fix-spec W2): a call latched on the
+        # bus before the emergency (e.g. C3 mid-travel) must not stay
+        # asserted through the stop - the controller must not see a live
+        # floor request during an emergency. One-shot per emergency: the
+        # flag is set False by request_emergency() and back to True the
+        # first time this fires, so a sticky EMERGENCY doesn't retransmit
+        # the clear frame every tick.
+        with self._lock:
+            need_emergency_clear = (
+                self._state == ElevatorState.EMERGENCY
+                and not self._emergency_calls_cleared
+            )
+            if need_emergency_clear:
+                self._emergency_calls_cleared = True
+        if need_emergency_clear and hasattr(io_manager, 'clear_all_car_calls'):
+            io_manager.clear_all_car_calls()
 
         # --- Connection watchdog --------------------------------------
         # A dead CAN link means getData() just keeps returning the last

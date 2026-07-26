@@ -548,6 +548,10 @@ class AdvancedSettingsDialog(QDialog):
         if self.sm.reset_emergency() and self.io_manager:
             self.io_manager.request_buzzer(False)
             self.io_manager.request_emergency_light(False)
+            # Belt and braces (fix-spec W2): the pending-calls set should
+            # already be empty by now, but the frame on the bus must prove
+            # it too.
+            self.io_manager.clear_all_car_calls()
 
     def _make_action_btn(self, icon, title, desc, danger=False):
         btn = QPushButton()

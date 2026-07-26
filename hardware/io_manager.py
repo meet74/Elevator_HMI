@@ -289,6 +289,20 @@ class IOManager:
             return
         self.set_bit(bit, False)
 
+    def clear_all_car_calls(self) -> None:
+        """Clear every car-call bit in one frame (fix-spec W2) - used when
+        an emergency stop or reset must guarantee no stale floor request
+        is left latched on the bus. No-op (no TX) if none are currently
+        set. Does not warn for signals absent from the active layout -
+        there is nothing to clear for them either way."""
+        updates = {}
+        for signal in CAR_CALL_SIGNALS.values():
+            bit = Config.WRITE_LAYOUT.get(signal)
+            if bit is not None and self._write_data & (1 << bit):
+                updates[bit] = False
+        if updates:
+            self._set_bits(updates)
+
     def request_buzzer(self, on: bool) -> None:
         """Set/clear buzzer bit"""
         bit = self._resolve_bit(WriteSignal.BUZZER)
