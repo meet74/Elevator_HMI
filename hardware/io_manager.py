@@ -231,6 +231,27 @@ class IOManager:
         data = self.getData()
         return {bit: bool(data & (1 << bit)) for bit in RD_BITS}
 
+    def get_write_bit(self, signal: WriteSignal) -> Optional[bool]:
+        """Current commanded state of a logical write signal - the write-
+        side mirror of get_bit(). None if the active layout has no bit
+        for this signal (does not log - this is a passive status read,
+        not a command attempt; see _resolve_bit for the logged path)."""
+        bit = Config.WRITE_LAYOUT.get(signal)
+        if bit is None:
+            return None
+        return bool(self._write_data & (1 << bit))
+
+    def get_all_wr_status(self) -> Dict[WriteSignal, Optional[bool]]:
+        """Status of every logical write signal - the write-side mirror
+        of get_all_rd_status(). None for signals absent from the active
+        layout."""
+        return {signal: self.get_write_bit(signal) for signal in WriteSignal}
+
+    @property
+    def write_data(self) -> int:
+        """Current write register value, for tooling (e.g. format_write_table)."""
+        return self._write_data
+
     def _resolve_bit(self, signal: WriteSignal) -> Optional[int]:
         """Physical TX bit for a logical write signal under the active
         layout (Config.WRITE_LAYOUT, fix-spec Q3/W1), or None if the

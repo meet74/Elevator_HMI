@@ -11,7 +11,9 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 from typing import Dict, Any, Optional
-from hardware.io_map import IOBit, IO_INFO, IO_GROUPS, SAFETY_BITS, IOType
+from hardware.io_map import (
+    IOBit, IO_INFO, IO_GROUPS, SAFETY_BITS, IOType, WriteSignal, WRITE_SIGNAL_NAMES,
+)
 
 
 class IOStatusPanel(QFrame):
@@ -21,6 +23,7 @@ class IOStatusPanel(QFrame):
         super().__init__(parent)
         self.theme = theme
         self.indicators: Dict[IOBit, QLabel] = {}
+        self.wr_indicators: Dict[WriteSignal, QLabel] = {}
         self.ready_label: Optional[QLabel] = None
         self._setup_ui()
 
@@ -150,6 +153,36 @@ class IOStatusPanel(QFrame):
             row_layout.addStretch()
             main_layout.addWidget(row_widget)
 
+        # HMI OUTPUTS group (write side - what the HMI is currently
+        # commanding under the active write-bit layout; dash for signals
+        # the active layout has no bit for. Fix-spec W6, the write-side
+        # mirror of the RD groups above).
+        header = QLabel("HMI OUTPUTS")
+        header.setFont(QFont("SF Pro Text", 9, QFont.Medium))
+        header.setStyleSheet(f"""
+            color: {text_secondary};
+            background: transparent;
+            border: none;
+            letter-spacing: 1px;
+            padding-top: 4px;
+        """)
+        main_layout.addWidget(header)
+
+        row_widget = QWidget()
+        row_widget.setStyleSheet("background: transparent; border: none;")
+        row_layout = QHBoxLayout(row_widget)
+        row_layout.setContentsMargins(0, 0, 0, 0)
+        row_layout.setSpacing(6)
+
+        for signal in WriteSignal:
+            name = WRITE_SIGNAL_NAMES[signal]
+            indicator = self._create_indicator(name, text_secondary)
+            self.wr_indicators[signal] = indicator
+            row_layout.addWidget(indicator)
+
+        row_layout.addStretch()
+        main_layout.addWidget(row_widget)
+
         main_layout.addStretch()
 
     def _create_indicator(self, name: str, text_color: str) -> QLabel:
@@ -219,6 +252,41 @@ class IOStatusPanel(QFrame):
                     padding: 0px 4px;
                 """)
 
+    def update_wr_status(self, wr_status: Dict[WriteSignal, Optional[bool]]) -> None:
+        """
+        Update the HMI OUTPUTS indicators from get_all_wr_status().
+        True = Green (commanded on), False = Red (commanded off),
+        None = dash (no bit for this signal in the active layout).
+        """
+        for signal, label in self.wr_indicators.items():
+            name = WRITE_SIGNAL_NAMES[signal]
+            state = wr_status.get(signal)
+
+            if state is None:
+                label.setText(f"— {name}")
+                label.setStyleSheet("""
+                    color: rgba(150, 150, 150, 0.55);
+                    background: transparent;
+                    border: none;
+                    padding: 0px 4px;
+                """)
+            elif state:
+                label.setText(f"● {name}")
+                label.setStyleSheet("""
+                    color: rgba(80, 255, 120, 0.95);
+                    background: transparent;
+                    border: none;
+                    padding: 0px 4px;
+                """)
+            else:
+                label.setText(f"● {name}")
+                label.setStyleSheet("""
+                    color: rgba(255, 80, 80, 0.75);
+                    background: transparent;
+                    border: none;
+                    padding: 0px 4px;
+                """)
+
     def update_theme(self, theme: Dict[str, Any]) -> None:
         """Update component theme"""
         self.theme = theme
@@ -231,4 +299,5 @@ class IOStatusPanel(QFrame):
                 if widget:
                     widget.setParent(None)
         self.indicators.clear()
+        self.wr_indicators.clear()
         self._setup_ui()

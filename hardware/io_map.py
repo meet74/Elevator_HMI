@@ -236,6 +236,25 @@ def get_write_layout(name: str) -> Dict[WriteSignal, int]:
             f"{sorted(_WRITE_LAYOUTS)}") from None
 
 
+def format_write_table(value: int, layout: Dict[WriteSignal, int]) -> str:
+    """Render the write register as one row per logical signal - name,
+    physical bit (or '--' if the active layout has no position for it),
+    mask, and the live 0/1 value read out of `value`. Mirrors
+    format_io_table() for the write side (fix-spec W6)."""
+    header = f"  {'SIGNAL':<16} {'BIT':>3}  {'MASK':<9}  VALUE"
+    rows = [header]
+    for signal in WriteSignal:
+        name = WRITE_SIGNAL_NAMES[signal]
+        bit = layout.get(signal)
+        if bit is None:
+            rows.append(f"  {name:<16} {'--':>3}  {'--':<9}  --")
+            continue
+        mask = 1 << bit
+        bit_value = (value >> bit) & 1
+        rows.append(f"  {name:<16} {bit:>3}  (1<<{bit:<2})   {bit_value}")
+    return '\n'.join(rows)
+
+
 # IO groups for UI display
 IO_GROUPS = {
     'Safety': [IOBit.MSC1, IOBit.MSC, IOBit.GC1, IOBit.GC, IOBit.TLC, IOBit.LT, IOBit.UT],
