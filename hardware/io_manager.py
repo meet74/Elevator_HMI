@@ -9,7 +9,8 @@ from typing import Optional, Dict
 from config import Config
 from core.logging_config import get_logger
 from hardware.io_map import (
-    IOBit, SAFETY_BITS, FLOOR_BITS, CAR_CALL_BITS, RD_BITS, format_io_table,
+    IOBit, SAFETY_BITS, FLOOR_BITS, RD_BITS, format_io_table,
+    WriteSignal, CAR_CALL_SIGNALS,
 )
 
 logger = get_logger('io_manager')
@@ -34,11 +35,15 @@ class IOManager:
         # mutually exclusive); None while neither is asserted. Drives the
         # tick() pulse backstop.
         self._door_cmd_since: Optional[float] = None
+        # Signals with no bit in the active layout are logged once, not
+        # once per call - see _resolve_bit.
+        self._missing_signal_warned: set = set()
         logger.warning(
-            "Write-frame bit positions UNCONFIRMED (fix-spec Q3): 1C-4C/BUZ "
-            "sent at bits 24-28, DC/DO at 20-21 borrowed from spares - "
-            "confirm with firmware before any write-path testing "
-            "(docs/OPEN_QUESTIONS.md)")
+            "Write-bit layout '%s' UNCONFIRMED (fix-spec Q3) - car calls "
+            "will land on the wrong wires if firmware disagrees; "
+            "bench-verify with tools/write_console.py before any "
+            "write-path testing (docs/OPEN_QUESTIONS.md)",
+            Config.WRITE_BIT_LAYOUT)
         # When the write register last went out - drives the optional TX
         # heartbeat (Config.TX_HEARTBEAT > 0).
         self._last_tx: float = time.time()
@@ -65,15 +70,16 @@ class IOManager:
         """Read a single bit from the IO register"""
         return bool(self.getData() & (1 << bit))
 
-    def set_bit(self, bit: IOBit, value: bool) -> None:
-        """Set a single bit in the write register"""
+    def set_bit(self, bit: int, value: bool) -> None:
+        """Set a single bit in the write register (raw physical bit -
+        tooling API, unaffected by the active write layout)"""
         if value:
             self._write_data |= (1 << bit)
         else:
             self._write_data &= ~(1 << bit)
         self.setData(self._write_data)
 
-    def _set_bits(self, updates: Dict[IOBit, bool]) -> None:
+    def _set_bits(self, updates: Dict[int, bool]) -> None:
         """Set multiple write bits in a single CAN write instead of one
         frame per bit - used when two bits must change together (e.g. a
         mutually-exclusive door open/close command)."""
@@ -225,27 +231,56 @@ class IOManager:
         data = self.getData()
         return {bit: bool(data & (1 << bit)) for bit in RD_BITS}
 
+    def _resolve_bit(self, signal: WriteSignal) -> Optional[int]:
+        """Physical TX bit for a logical write signal under the active
+        layout (Config.WRITE_LAYOUT, fix-spec Q3/W1), or None if the
+        active layout has no position for it. A missing signal is logged
+        once per signal, not once per call, since this is checked on
+        every button press."""
+        bit = Config.WRITE_LAYOUT.get(signal)
+        if bit is None and signal not in self._missing_signal_warned:
+            self._missing_signal_warned.add(signal)
+            logger.warning(
+                "%s has no write-bit in layout '%s' - command unavailable "
+                "until firmware assigns a spare (Q3/OPEN_QUESTIONS)",
+                signal.name, Config.WRITE_BIT_LAYOUT)
+        return bit
+
     def request_car_call(self, floor: int) -> None:
         """Set car call bit for a specific floor (HMI → Controller)"""
         # TODO(Q3): car-call bits are cleared on arrival confirmation only.
         # Do NOT add a tick() pulse backstop here unless firmware confirms
         # the 1C-4C write bits are level-triggered (fix-spec question Q3).
-        if floor in CAR_CALL_BITS:
-            self.set_bit(CAR_CALL_BITS[floor], True)
-            logger.info(f"Car call requested for floor {floor}")
+        if floor not in CAR_CALL_SIGNALS:
+            return
+        bit = self._resolve_bit(CAR_CALL_SIGNALS[floor])
+        if bit is None:
+            return
+        self.set_bit(bit, True)
+        logger.info(f"Car call requested for floor {floor}")
 
     def clear_car_call(self, floor: int) -> None:
         """Clear car call bit for a specific floor"""
-        if floor in CAR_CALL_BITS:
-            self.set_bit(CAR_CALL_BITS[floor], False)
+        if floor not in CAR_CALL_SIGNALS:
+            return
+        bit = self._resolve_bit(CAR_CALL_SIGNALS[floor])
+        if bit is None:
+            return
+        self.set_bit(bit, False)
 
     def request_buzzer(self, on: bool) -> None:
         """Set/clear buzzer bit"""
-        self.set_bit(IOBit.BZ, on)
+        bit = self._resolve_bit(WriteSignal.BUZZER)
+        if bit is None:
+            return
+        self.set_bit(bit, on)
 
     def request_emergency_light(self, on: bool) -> None:
         """Set/clear emergency light bit"""
-        self.set_bit(IOBit.EL, on)
+        bit = self._resolve_bit(WriteSignal.EMERGENCY_LIGHT)
+        if bit is None:
+            return
+        self.set_bit(bit, on)
 
     def is_door_open_pressed(self, data: Optional[int] = None) -> bool:
         """Check if door open button is pressed"""
@@ -258,34 +293,57 @@ class IOManager:
 
         DO/DC are mutually exclusive - requesting open clears any pending
         close command in the same write, so the controller never sees both
-        asserted at once.
+        asserted at once. No-op (logged once) if the active layout has no
+        DOOR_OPEN bit.
         """
-        self._set_bits({IOBit.DC: False, IOBit.DO: True})
+        do_bit = self._resolve_bit(WriteSignal.DOOR_OPEN)
+        if do_bit is None:
+            return
+        dc_bit = Config.WRITE_LAYOUT.get(WriteSignal.DOOR_CLOSE)
+        updates = {do_bit: True}
+        if dc_bit is not None:
+            updates[dc_bit] = False
+        self._set_bits(updates)
         self._door_cmd_since = time.time()
         logger.info("Door open requested")
 
     def request_door_close(self) -> None:
         """Command the physical door to close (HMI -> Controller). See
-        request_door_open() for why DO/DC are cleared together."""
-        self._set_bits({IOBit.DO: False, IOBit.DC: True})
+        request_door_open() for why DO/DC are cleared together. No-op
+        (logged once) if the active layout has no DOOR_CLOSE bit."""
+        dc_bit = self._resolve_bit(WriteSignal.DOOR_CLOSE)
+        if dc_bit is None:
+            return
+        do_bit = Config.WRITE_LAYOUT.get(WriteSignal.DOOR_OPEN)
+        updates = {dc_bit: True}
+        if do_bit is not None:
+            updates[do_bit] = False
+        self._set_bits(updates)
         self._door_cmd_since = time.time()
         logger.info("Door close requested")
 
     def clear_door_open_command(self) -> None:
         """Drop the door-open command once the door is confirmed open, so
         it doesn't stay latched indefinitely. No-op (no CAN write) if it's
-        already clear."""
-        if self._write_data & (1 << IOBit.DO):
+        already clear or the active layout has no DOOR_OPEN bit."""
+        do_bit = Config.WRITE_LAYOUT.get(WriteSignal.DOOR_OPEN)
+        if do_bit is None:
+            return
+        if self._write_data & (1 << do_bit):
             logger.info("Door open confirmed by IO - clearing DO command bit")
-            self.set_bit(IOBit.DO, False)
+            self.set_bit(do_bit, False)
             self._door_cmd_since = None
 
     def clear_door_close_command(self) -> None:
         """Drop the door-close command once the door is confirmed closed.
-        No-op (no CAN write) if it's already clear."""
-        if self._write_data & (1 << IOBit.DC):
+        No-op (no CAN write) if it's already clear or the active layout
+        has no DOOR_CLOSE bit."""
+        dc_bit = Config.WRITE_LAYOUT.get(WriteSignal.DOOR_CLOSE)
+        if dc_bit is None:
+            return
+        if self._write_data & (1 << dc_bit):
             logger.info("Door close confirmed by IO - clearing DC command bit")
-            self.set_bit(IOBit.DC, False)
+            self.set_bit(dc_bit, False)
             self._door_cmd_since = None
 
     def tick(self) -> None:
@@ -308,15 +366,20 @@ class IOManager:
 
         if (self._door_cmd_since is not None
                 and now - self._door_cmd_since > Config.DOOR_CMD_PULSE):
+            door_bit_names = {
+                Config.WRITE_LAYOUT.get(WriteSignal.DOOR_OPEN): 'DO',
+                Config.WRITE_LAYOUT.get(WriteSignal.DOOR_CLOSE): 'DC',
+            }
+            door_bit_names.pop(None, None)
             updates = {
                 bit: False
-                for bit in (IOBit.DO, IOBit.DC)
+                for bit in door_bit_names
                 if self._write_data & (1 << bit)
             }
             self._door_cmd_since = None
             if updates:
                 logger.info("Door command pulse elapsed - clearing %s",
-                            ', '.join(b.name for b in updates))
+                            ', '.join(door_bit_names[b] for b in updates))
                 self._set_bits(updates)
 
         if (Config.TX_HEARTBEAT > 0

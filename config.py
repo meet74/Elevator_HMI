@@ -4,6 +4,9 @@ Uses environment variables with sensible defaults
 """
 import os
 import logging
+from typing import Dict
+
+from hardware.io_map import WriteSignal, get_write_layout
 
 
 class Config:
@@ -67,6 +70,39 @@ class Config:
     # mirrored. UNCONFIRMED until the Q2 bench test in
     # docs/OPEN_QUESTIONS.md is run on first hardware contact.
     CAN_BYTE_ORDER = os.getenv('ELEVATOR_CAN_BYTE_ORDER', 'big').lower()
+
+    # Write-bit layout (fix-spec Q3): 'mirror' (default - matches the
+    # HMI's original hardcoded write positions) or 'compact' (bits 0-4,
+    # the hardware notes' alternate "?" column). Anything else is a hard
+    # startup error rather than a silent fallback - a typo'd layout name
+    # would otherwise send car calls to the wrong wires with no warning.
+    WRITE_BIT_LAYOUT = os.getenv('ELEVATOR_WRITE_BIT_LAYOUT', 'mirror').lower()
+    if WRITE_BIT_LAYOUT not in ('mirror', 'compact'):
+        raise RuntimeError(
+            f"Invalid ELEVATOR_WRITE_BIT_LAYOUT={WRITE_BIT_LAYOUT!r} - "
+            "must be 'mirror' or 'compact'")
+
+    # The compact layout has no defined position for DOOR_CLOSE/DOOR_OPEN/
+    # EMERGENCY_LIGHT (hardware/io_map.py WRITE_LAYOUT_COMPACT) until
+    # firmware allocates a spare bit (5-11) for each - set these to add one.
+    WR_BIT_DOOR_CLOSE = (int(os.getenv('ELEVATOR_WR_BIT_DOOR_CLOSE'))
+                         if os.getenv('ELEVATOR_WR_BIT_DOOR_CLOSE') else None)
+    WR_BIT_DOOR_OPEN = (int(os.getenv('ELEVATOR_WR_BIT_DOOR_OPEN'))
+                        if os.getenv('ELEVATOR_WR_BIT_DOOR_OPEN') else None)
+    WR_BIT_EL = (int(os.getenv('ELEVATOR_WR_BIT_EL'))
+                if os.getenv('ELEVATOR_WR_BIT_EL') else None)
+
+    # The layout actually in effect: the named layout plus any env-override
+    # bits injected for signals it left undefined.
+    WRITE_LAYOUT: Dict[WriteSignal, int] = get_write_layout(WRITE_BIT_LAYOUT)
+    for _signal, _bit in (
+        (WriteSignal.DOOR_CLOSE, WR_BIT_DOOR_CLOSE),
+        (WriteSignal.DOOR_OPEN, WR_BIT_DOOR_OPEN),
+        (WriteSignal.EMERGENCY_LIGHT, WR_BIT_EL),
+    ):
+        if _bit is not None:
+            WRITE_LAYOUT[_signal] = _bit
+    del _signal, _bit
 
     # UI configuration
     DEFAULT_THEME = os.getenv('ELEVATOR_THEME', 'roy')

@@ -9,7 +9,8 @@ frame - see hardware/can_provider.py for the wire format.
 Each bit in the register maps to a specific IO signal.
 Types: RD (read from field), WR (write from HMI), RD/WR (bidirectional)
 """
-from enum import IntEnum
+from enum import Enum, IntEnum, auto
+from typing import Dict
 
 
 class IOBit(IntEnum):
@@ -146,6 +147,93 @@ def format_io_table(value: int) -> str:
             f"  {bit:>3}  {name:<10} (1<<{bit:<2})  0x{hex_str:<24} 0b{bin_str:<44} {bit_value}"
         )
     return '\n'.join(rows)
+
+
+# ============================================================================
+# Write-side signal layout (fix-spec W1 / Q3)
+#
+# The write register is a separate address space from the read register
+# above - see hardware/io_manager.py and hardware/can_provider.py. The
+# hardware notes give two candidate bit layouts for the same logical
+# signals; WriteSignal names the signal independent of physical position,
+# and WRITE_LAYOUT_MIRROR / WRITE_LAYOUT_COMPACT are the two candidates,
+# selected at runtime via Config.WRITE_BIT_LAYOUT until firmware confirms
+# one (see docs/OPEN_QUESTIONS.md Q3).
+# ============================================================================
+
+class WriteSignal(Enum):
+    """Logical write signals, independent of physical bit position."""
+    CALL_1 = auto()
+    CALL_2 = auto()
+    CALL_3 = auto()
+    CALL_4 = auto()
+    BUZZER = auto()
+    DOOR_CLOSE = auto()
+    DOOR_OPEN = auto()
+    EMERGENCY_LIGHT = auto()
+
+
+# Display name for each write signal - matches the read-side IO_INFO
+# naming (1C-4C, BUZ, DC, DO, EL) so both directions read consistently.
+WRITE_SIGNAL_NAMES: Dict[WriteSignal, str] = {
+    WriteSignal.CALL_1: '1C',
+    WriteSignal.CALL_2: '2C',
+    WriteSignal.CALL_3: '3C',
+    WriteSignal.CALL_4: '4C',
+    WriteSignal.BUZZER: 'BUZ',
+    WriteSignal.DOOR_CLOSE: 'DC',
+    WriteSignal.DOOR_OPEN: 'DO',
+    WriteSignal.EMERGENCY_LIGHT: 'EL',
+}
+
+CAR_CALL_SIGNALS: Dict[int, WriteSignal] = {
+    1: WriteSignal.CALL_1,
+    2: WriteSignal.CALL_2,
+    3: WriteSignal.CALL_3,
+    4: WriteSignal.CALL_4,
+}
+
+# Mirror layout: write-side bit numbers match the read-register numbering
+# used elsewhere in this file (1C=24 ... BUZ=28, DC=20, DO=21, EL=19).
+# Identical to the HMI's original hardcoded write-path behavior.
+WRITE_LAYOUT_MIRROR: Dict[WriteSignal, int] = {
+    WriteSignal.CALL_1: 24,
+    WriteSignal.CALL_2: 25,
+    WriteSignal.CALL_3: 26,
+    WriteSignal.CALL_4: 27,
+    WriteSignal.BUZZER: 28,
+    WriteSignal.DOOR_CLOSE: 20,
+    WriteSignal.DOOR_OPEN: 21,
+    WriteSignal.EMERGENCY_LIGHT: 19,
+}
+
+# Compact layout: write-side bit numbers packed from 0 (1C=0 ... BUZ=4,
+# per the hardware notes' "WR (1<<0)" annotation, SPARE-1..7 = 5-11).
+# DOOR_CLOSE / DOOR_OPEN / EMERGENCY_LIGHT have no defined position here -
+# the hardware write table leaves those spares unassigned. Set
+# ELEVATOR_WR_BIT_DOOR_CLOSE / _DOOR_OPEN / _EL (see config.py) to add one
+# once firmware allocates a spare for it.
+WRITE_LAYOUT_COMPACT: Dict[WriteSignal, int] = {
+    WriteSignal.CALL_1: 0,
+    WriteSignal.CALL_2: 1,
+    WriteSignal.CALL_3: 2,
+    WriteSignal.CALL_4: 3,
+    WriteSignal.BUZZER: 4,
+}
+
+_WRITE_LAYOUTS = {'mirror': WRITE_LAYOUT_MIRROR, 'compact': WRITE_LAYOUT_COMPACT}
+
+
+def get_write_layout(name: str) -> Dict[WriteSignal, int]:
+    """Look up a named write-bit layout ('mirror' / 'compact' - fix-spec
+    Q3). Returns a fresh copy so callers (config.py) can add env-override
+    bits without mutating the module-level map."""
+    try:
+        return dict(_WRITE_LAYOUTS[name])
+    except KeyError:
+        raise ValueError(
+            f"Unknown write-bit layout {name!r} - expected one of "
+            f"{sorted(_WRITE_LAYOUTS)}") from None
 
 
 # IO groups for UI display
