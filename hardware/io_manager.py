@@ -391,6 +391,17 @@ class IOManager:
         outputs before the provider stops)."""
         self.setData(0)
 
+    def retransmit(self) -> None:
+        """Re-send the current write register as-is - one frame, no bit
+        changes (fix-spec W4). Used after link recovery: the controller
+        may have power-cycled during the outage and would otherwise never
+        learn the HMI's current write register until a new command
+        happens to be issued - a latched EL/BUZ from an emergency would
+        silently drop on the controller side."""
+        logger.info("Link recovered - retransmitting write register 0x%X",
+                    self._write_data)
+        self.setData(self._write_data)
+
     def tick(self) -> None:
         """Periodic IO housekeeping - called once per state-machine update
         cycle.

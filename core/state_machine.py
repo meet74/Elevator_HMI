@@ -407,10 +407,20 @@ class ElevatorStateMachine:
             # FAULT/DISCONNECTED. Only reachable with the leveling
             # condition absent (see above), so a leveling fault cannot
             # clear while UL/DL is still held.
+            was_disconnected = self._state == ElevatorState.DISCONNECTED
             if self._state in (ElevatorState.DISCONNECTED, ElevatorState.FAULT):
                 logger.info("Link/safety restored - returning to service")
                 self._state = ElevatorState.IDLE
                 self._fault_detail = None
+
+        # Link recovery retransmit (fix-spec W4): the controller may have
+        # power-cycled during the outage and needs to be told the HMI's
+        # current write register again - a new command may not come for a
+        # while, and a latched EL/BUZ must not silently drop on the
+        # controller side. Link-only (not the FAULT recovery above, which
+        # never lost the write side).
+        if was_disconnected and hasattr(io_manager, 'retransmit'):
+            io_manager.retransmit()
 
         # Update direction/state from IO
         _MOVING = (ElevatorState.MOVING_UP, ElevatorState.MOVING_DOWN)
