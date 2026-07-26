@@ -86,6 +86,22 @@ borrowed from spares and appear in no firmware document.
    car-call input for floor 2 registered.
 3. Repeat for BUZ via the emergency button.
 
+**As of fix-spec W1-W8, both candidate positions are implemented behind
+`ELEVATOR_WRITE_BIT_LAYOUT` (`mirror` = 24-28/20-21/19, matching the
+above; `compact` = 0-4, with DC/DO/EL left unassigned pending firmware
+spares - see `hardware/io_map.py` `WriteSignal` /
+`WRITE_LAYOUT_MIRROR` / `WRITE_LAYOUT_COMPACT`) instead of the HMI
+guessing one.** The dedicated bench instrument for this question is
+`tools/write_console.py` (mirror of `tools/read_console.py`, opposite
+direction - the HMI transmits one signal at a time, Cangaroo watches
+0x101) plus the generated expected-bytes reference in
+`docs/write_bench.md` (`scripts/gen_write_bench_doc.py`, both layouts,
+both byte orders). Run the bench procedure there, then:
+
+**Decision procedure.** Whichever layout makes Cangaroo's byte match
+what firmware confirms it reads gets recorded here as CONFIRMED, and
+`ELEVATOR_WRITE_BIT_LAYOUT` is set accordingly in `run_can.sh`.
+
 **Status: UNCONFIRMED** — startup warning logged by the IO manager; do
 not run write-path testing against a live car until answered.
 
