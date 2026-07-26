@@ -381,6 +381,16 @@ class IOManager:
             self.set_bit(dc_bit, False)
             self._door_cmd_since = None
 
+    def release_outputs(self) -> None:
+        """Zero the write register and transmit it unconditionally - even
+        if it was already 0, the point is the frame actually on the wire,
+        not the in-memory value (fix-spec W3). Used at startup (after a
+        crash+restart, the in-memory register re-initializes to 0 but the
+        controller may still be holding whatever was commanded before the
+        crash until a fresh frame arrives) and at shutdown (release
+        outputs before the provider stops)."""
+        self.setData(0)
+
     def tick(self) -> None:
         """Periodic IO housekeeping - called once per state-machine update
         cycle.

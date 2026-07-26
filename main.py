@@ -57,6 +57,17 @@ class ElevatorApp(QApplication):
         # IO Manager — always uses CAN provider
         self.io_manager = IOManager(provider=self._create_can_provider())
 
+        # Crash/restart hygiene (fix-spec W3): after a crash+systemd
+        # restart, the in-memory write register re-initializes to 0 but
+        # nothing has actually gone out on the wire yet - the controller
+        # may still be holding whatever was commanded before the crash
+        # until a fresh frame arrives. Must not prevent startup if the
+        # bus is briefly unavailable.
+        try:
+            self.io_manager.release_outputs()
+        except Exception:
+            logger.exception("Failed to release outputs at startup")
+
         # Ensure clean shutdown for background threads/resources
         self.aboutToQuit.connect(self._shutdown)
 
@@ -103,6 +114,10 @@ class ElevatorApp(QApplication):
     def _shutdown(self):
         """Cleanly stop background workers before process exit."""
         logger.info("Application shutting down...")
+        try:
+            self.io_manager.release_outputs()
+        except Exception:
+            logger.exception("Failed to release outputs at shutdown")
         if hasattr(self.io_manager.provider, "stop"):
             self.io_manager.provider.stop()
 
